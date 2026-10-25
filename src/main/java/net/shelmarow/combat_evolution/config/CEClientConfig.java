@@ -9,6 +9,7 @@ import net.shelmarow.combat_evolution.client.hud.execution.HUDAlignment;
 public class CEClientConfig {
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.BooleanValue PLAY_CE_MUSIC;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_SHADER_RENDERING;
     public static final ForgeConfigSpec.ConfigValue<String> HUD_TYPE;
     public static final ForgeConfigSpec.BooleanValue ICON_DISPLAY;
     public static final ForgeConfigSpec.BooleanValue ASSASSINATION_ICON_DISPLAY;
@@ -26,6 +27,14 @@ public class CEClientConfig {
         PLAY_CE_MUSIC = builder
                 .comment("Should CE Music Play (Such as Boss BGM)")
                 .define("playCEMusic", true);
+
+        builder.pop();
+
+        builder.push("rendering");
+
+        ENABLE_SHADER_RENDERING = builder
+                .comment("Whether to render Combat Evolution shader effects")
+                .define("enableShaderRendering", true);
 
         builder.pop();
 

@@ -31,6 +31,8 @@
   "config.combat_evolution.execution_enabled": "Enable Execution",
   "config.combat_evolution.server_config": "Server Configuration",
   "config.combat_evolution.client_config_group": "Client Configuration",
+  "config.combat_evolution.rendering": "Rendering",
+  "config.combat_evolution.enable_shader_rendering": "Enable CE Shader Effects",
   "config.combat_evolution.execution_tuning": "Execution Settings",
   "config.combat_evolution.execution_damage_to_player": "Player Execution Damage Multiplier",
   "config.combat_evolution.damage_source_enabled": "Enable Execution Damage Source for Players",

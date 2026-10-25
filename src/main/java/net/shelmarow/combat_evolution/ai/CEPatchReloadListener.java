@@ -307,7 +307,8 @@ public class CEPatchReloadListener extends SimpleJsonResourceReloadListener {
                 String name = stunType.name().toLowerCase();
                 if(stunAnimations.contains(name)){
                     String stunAnimationName = stunAnimations.getString(name);
-                    animations.put(stunType, AnimationManager.byKey(stunAnimationName));
+                    AnimationManager.AnimationAccessor<StaticAnimation> value = AnimationManager.byKey(stunAnimationName);
+                    animations.put(stunType, value == null ? Animations.EMPTY_ANIMATION : value);
                 }
             }
         }
@@ -328,7 +329,8 @@ public class CEPatchReloadListener extends SimpleJsonResourceReloadListener {
                     List<AnimationManager.AnimationAccessor<? extends StaticAnimation>> animations = new ArrayList<>();
                     ListTag animationList = animationTag.getList("animations", Tag.TAG_STRING);
                     for (Tag animation : animationList) {
-                        animations.add(AnimationManager.byKey(animation.getAsString()));
+                        AnimationManager.AnimationAccessor<StaticAnimation> accessor = AnimationManager.byKey(animation.getAsString());
+                        animations.add(accessor == null ? Animations.EMPTY_ANIMATION : accessor);
                     }
 
                     ListTag categories = animationTag.getList("weaponCategories", Tag.TAG_STRING);
@@ -365,7 +367,8 @@ public class CEPatchReloadListener extends SimpleJsonResourceReloadListener {
                     for (LivingMotion motion : LivingMotions.values()) {
                         String motionName = motion.toString().toLowerCase();
                         if(animationCompound.contains(motionName)){
-                            motions.add(Pair.of(motion, AnimationManager.byKey(animationCompound.getString(motionName))));
+                            AnimationManager.AnimationAccessor<StaticAnimation> second = AnimationManager.byKey(animationCompound.getString(motionName));
+                            motions.add(Pair.of(motion, second == null ? Animations.EMPTY_ANIMATION : second));
                         }
                     }
 
@@ -635,7 +638,7 @@ public class CEPatchReloadListener extends SimpleJsonResourceReloadListener {
                 animationParams = getAnimationParams(behaviors.getCompound("animationParams"));
             }
 
-            builder.animationBehavior(animation, animationParams);
+            builder.animationBehavior(animation == null ? Animations.EMPTY_ANIMATION : animation, animationParams);
 
             //动画专用事件
             if(behaviors.contains("timeEvents")){
@@ -705,7 +708,10 @@ public class CEPatchReloadListener extends SimpleJsonResourceReloadListener {
             AnimationParams animationParams = new AnimationParams();
             if (behaviors.contains("counterAnimation")) {
                 String path = behaviors.getString("counterAnimation");
-                counter = AnimationManager.byKey(path);
+                AnimationManager.AnimationAccessor<StaticAnimation> accessor = AnimationManager.byKey(path);
+                if(accessor != null){
+                    counter = accessor;
+                }
                 if(behaviors.contains("animationParams")) {
                     animationParams = getAnimationParams(behaviors.getCompound("animationParams"));
                 }

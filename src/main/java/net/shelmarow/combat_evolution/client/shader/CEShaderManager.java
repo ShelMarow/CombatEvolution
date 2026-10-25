@@ -11,6 +11,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import net.shelmarow.combat_evolution.CombatEvolution;
+import net.shelmarow.combat_evolution.client.shader.effects.ExecutionShaderEffect;
+import net.shelmarow.combat_evolution.config.CEClientConfig;
+import net.shelmarow.combat_evolution.mixins.client.LevelRendererAccessor;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL14C;
@@ -99,8 +102,8 @@ public final class CEShaderManager {
     }
 
     public static void beginFrame() {
-        frameActive = true;
-        particlePhase = true;
+        frameActive = isEnabled();
+        particlePhase = frameActive;
     }
 
     public static void finishParticlePhase() {
@@ -108,7 +111,11 @@ public final class CEShaderManager {
     }
 
     public static boolean isParticlePhase() {
-        return frameActive && particlePhase;
+        return isEnabled() && frameActive && particlePhase;
+    }
+
+    public static boolean isEnabled() {
+        return CEClientConfig.ENABLE_SHADER_RENDERING.get();
     }
 
     public static RenderTarget getFrameSource() {
@@ -117,6 +124,11 @@ public final class CEShaderManager {
     }
 
     public static void render(int tick, float partialTick) {
+        if (!isEnabled()) {
+            frameActive = false;
+            particlePhase = false;
+            return;
+        }
         List<CEShaderEffect> effects = new ArrayList<>(EFFECTS.values());
         effects.removeIf(effect -> !isActive(effect));
         if (effects.isEmpty()) {
@@ -207,7 +219,7 @@ public final class CEShaderManager {
     }
 
     private static RenderTarget getInputTarget(RenderTarget mainTarget) {
-        if (Minecraft.getInstance().levelRenderer instanceof net.shelmarow.combat_evolution.mixins.client.LevelRendererAccessor accessor
+        if (Minecraft.getInstance().levelRenderer instanceof LevelRendererAccessor accessor
                 && accessor.combatEvolution$getTransparencyChain() != null) {
             return Minecraft.getInstance().levelRenderer.getParticlesTarget();
         }

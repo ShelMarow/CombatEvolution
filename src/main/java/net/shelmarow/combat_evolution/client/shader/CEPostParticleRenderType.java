@@ -23,8 +23,10 @@ public abstract class CEPostParticleRenderType implements ParticleRenderType {
 
     @Override
     public final void begin(@NotNull BufferBuilder builder, @NotNull TextureManager textureManager) {
-        effect.beginParticleCapture();
-        captureStarted = true;
+        if (CEShaderManager.isEnabled()) {
+            effect.beginParticleCapture();
+            captureStarted = true;
+        }
         beginParticle(builder, textureManager);
     }
 

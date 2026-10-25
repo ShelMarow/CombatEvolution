@@ -94,7 +94,7 @@ public class ExecutionTask extends TickTask {
     public void onFinish() {
         ExecutionHandler.removeExecutingTarget(target);
         target.addEffect(new MobEffectInstance(
-                CEMobEffects.ASSASSINATION_PROTECTION.get(), 40, 0, false, false, false)
+                CEMobEffects.ASSASSINATION_PROTECTION.get(), 60, 0, false, false, false)
         );
     }
 

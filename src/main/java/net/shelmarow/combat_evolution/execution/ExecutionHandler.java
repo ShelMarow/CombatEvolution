@@ -27,6 +27,7 @@ import net.minecraft.world.phys.*;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.Tags;
+import net.minecraftforge.entity.PartEntity;
 import net.minecraftforge.event.entity.living.*;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -443,33 +444,78 @@ public class ExecutionHandler {
 
         AABB aabb = new AABB(eyePos, reachVec).inflate(1.0D);
 
-        //检测视线上的第一个实体
-        EntityHitResult entityHit = getEntityHitResult(
-                player,eyePos,reachVec,aabb,
-                entity -> entity != player && entity instanceof LivingEntity living &&
-                        player.canAttack(living, TargetingConditions.forCombat()) && !living.isInvulnerable() && living.isAlive(),
-                maxDistance * maxDistance,1.0
-        );
+        LivingEntityPatch<?> executorPatch = EpicFightCapabilities.getEntityPatch(player, LivingEntityPatch.class);
+        double closest = maxDistance * maxDistance;
+        EntityHitResult entityHit = null;
+        Set<LivingEntity> checkedCustomTargets = new HashSet<>();
+
+        //多部件实体使用父实体判断处决资格，但保留部件用于附近实体查询。
+        for (Entity entity : player.level().getEntities(player, aabb)) {
+            Entity owner = entity instanceof PartEntity<?> part ? part.getParent() : entity;
+            if (!(owner instanceof LivingEntity target) || target == player ||
+                    !player.canAttack(target, TargetingConditions.forCombat()) || target.isInvulnerable() || !target.isAlive()) {
+                continue;
+            }
+
+            LivingEntityPatch<?> targetPatch = EpicFightCapabilities.getEntityPatch(target, LivingEntityPatch.class);
+            Vec3 customPosition = executorPatch != null && targetPatch instanceof CustomExecuteEntity customTarget
+                    ? customTarget.getExecutionPosition(executorPatch, targetPatch) : null;
+            AABB targetBox;
+            if (customPosition != null) {
+                if (!checkedCustomTargets.add(target)) continue;
+                //自定义位置作为选中区域的中心，沿用原有的一格视线容差。
+                targetBox = new AABB(customPosition, customPosition).inflate(target.getPickRadius() + 1.0D);
+            } else {
+                targetBox = entity.getBoundingBox().inflate(entity.getPickRadius() + 1.0D);
+            }
+
+            Optional<Vec3> hit = targetBox.clip(eyePos, reachVec);
+            boolean containsEye = targetBox.contains(eyePos);
+            if (!containsEye && hit.isEmpty()) continue;
+
+            Vec3 hitPos = hit.orElse(eyePos);
+            double distance = containsEye ? 0.0D : eyePos.distanceToSqr(hitPos);
+            if (distance >= closest && !containsEye) continue;
+            if (target.getRootVehicle() == player.getRootVehicle() && !target.canRiderInteract() && !containsEye) continue;
+
+            closest = distance;
+            entityHit = new EntityHitResult(target, hitPos);
+        }
 
         //如果存在实体
         if (entityHit != null) {
-            return getEntityInView(player, eyePos, entityHit.getEntity());
+            return getEntityInView(player, eyePos, (LivingEntity) entityHit.getEntity());
         }
 
         return null;
     }
 
-    private static LivingEntity getEntityInView(LivingEntity executor, Vec3 startPos, Entity target) {
+    @Nullable
+    private static Vec3 getCustomExecutionPosition(LivingEntity executor, LivingEntity target) {
+        LivingEntityPatch<?> executorPatch = EpicFightCapabilities.getEntityPatch(executor, LivingEntityPatch.class);
+        LivingEntityPatch<?> targetPatch = EpicFightCapabilities.getEntityPatch(target, LivingEntityPatch.class);
+        return executorPatch != null && targetPatch instanceof CustomExecuteEntity customTarget
+                ? customTarget.getExecutionPosition(executorPatch, targetPatch) : null;
+    }
+
+    private static Vec3 getExecutionPosition(LivingEntity executor, LivingEntity target) {
+        Vec3 customPosition = getCustomExecutionPosition(executor, target);
+        return customPosition != null ? customPosition : target.position();
+    }
+
+    private static LivingEntity getEntityInView(LivingEntity executor, Vec3 startPos, LivingEntity target) {
+        Vec3 customPosition = getCustomExecutionPosition(executor, target);
+        Vec3 targetPos = customPosition != null ? customPosition : target.getEyePosition();
         //创建玩家到实体的向量，检测路径上是否存在遮挡
-        BlockHitResult blockHit = executor.level().clip(new ClipContext(startPos, target.getEyePosition(),ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE, executor));
+        BlockHitResult blockHit = executor.level().clip(new ClipContext(startPos, targetPos,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE, executor));
         //获取方块距离
         double blockDistanceSqr = blockHit.getType() != HitResult.Type.MISS ? startPos.distanceToSqr(blockHit.getLocation()) : Double.MAX_VALUE;
         //获取实体距离
-        double entityDistanceSqr = startPos.distanceToSqr(target.getEyePosition());
+        double entityDistanceSqr = startPos.distanceToSqr(targetPos);
         //如果实体距离比方块距离短，说明没有遮挡
-        if (entityDistanceSqr < blockDistanceSqr && blockDistanceSqr - entityDistanceSqr > target.getBoundingBox().minX) {
+        if (entityDistanceSqr < blockDistanceSqr && (customPosition != null || blockDistanceSqr - entityDistanceSqr > target.getBoundingBox().minX)) {
             //返回获取的第一个实体
-            return (LivingEntity) target;
+            return target;
         }
         return null;
     }
@@ -572,7 +618,7 @@ public class ExecutionHandler {
     }
 
     public static boolean targetIsInRange(LivingEntity executor, LivingEntity target, double minDist, double maxDist, double maxAngleDegrees) {
-        Vec3 targetPos = target.position();
+        Vec3 targetPos = getExecutionPosition(executor, target);
         Vec3 playerPos = executor.position();
 
         double distance = playerPos.distanceTo(targetPos);
@@ -581,7 +627,7 @@ public class ExecutionHandler {
         float yaw = target.getYRot();
         double yawRad = Math.toRadians(yaw);
         Vec3 forward = new Vec3(-Math.sin(yawRad), 0, Math.cos(yawRad)).normalize();
-        Vec3 toPlayer = playerPos.subtract(targetPos).normalize();
+        Vec3 toPlayer = playerPos.subtract(target.position()).normalize();
 
         double dot = forward.dot(toPlayer);
         double angle = Math.toDegrees(Math.acos(dot));
@@ -591,7 +637,7 @@ public class ExecutionHandler {
 
     public static boolean isBehindTarget(LivingEntity executor, LivingEntity target, double maxDistance) {
         Vec3 toExecutor = executor.position().subtract(target.position());
-        if (toExecutor.lengthSqr() > maxDistance * maxDistance || toExecutor.lengthSqr() == 0.0D) {
+        if (executor.position().distanceToSqr(getExecutionPosition(executor, target)) > maxDistance * maxDistance || toExecutor.lengthSqr() == 0.0D) {
             return false;
         }
 
@@ -628,6 +674,9 @@ public class ExecutionHandler {
 
     @Nullable
     public static ExecutionTransform findPosAround(Level level, LivingEntity executor, LivingEntity target, Vec3 offset, float startAngle, float angleStep, float allowedY) {
+        Vec3 executionOrigin = getExecutionPosition(executor, target);
+        //部位高度用于选中和遮挡；落脚点以实体脚底高度搜索地面。
+        Vec3 standOrigin = new Vec3(executionOrigin.x, target.getY(), executionOrigin.z);
         float yaw;
         double rad;
         double forwardX;
@@ -656,7 +705,7 @@ public class ExecutionHandler {
             offsetY = offset.y;
             offsetZ = forwardZ * offset.x + rightZ * offset.z;
 
-            testPos = target.position().add(offsetX, offsetY, offsetZ);
+            testPos = standOrigin.add(offsetX, offsetY, offsetZ);
             Vec3 executionPos = canStandHere(level, testPos, executor, target, allowedY);
             //查询到直接返回
             if(executionPos != null) {

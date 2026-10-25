@@ -11,11 +11,14 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import net.minecraftforge.client.gui.overlay.ForgeGui;
 import net.minecraftforge.client.gui.overlay.IGuiOverlay;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.entity.PartEntity;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -32,6 +35,7 @@ import org.joml.Matrix4f;
 import yesman.epicfight.api.animation.AnimationPlayer;
 import yesman.epicfight.api.animation.types.StaticAnimation;
 import yesman.epicfight.api.asset.AssetAccessor;
+import yesman.epicfight.api.client.camera.EpicFightCameraAPI;
 import yesman.epicfight.client.world.capabilites.entitypatch.player.LocalPlayerPatch;
 import yesman.epicfight.world.capabilities.EpicFightCapabilities;
 import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
@@ -80,6 +84,17 @@ public class ExecutionHUD implements IGuiOverlay {
             LocalPlayerPatch localPlayerPatch = EpicFightCapabilities.getEntityPatch(event.player, LocalPlayerPatch.class);
             if (localPlayerPatch != null) {
                 LivingEntity target = localPlayerPatch.getTarget();
+                //相机可能因父实体原点偏离准星而清除聚焦目标，保留实际命中的部件目标。
+                if (target == null) {
+                    target = getMultipartTarget(EpicFightCameraAPI.getInstance().getCrosshairHitResult());
+                }
+                if (target == null) {
+                    target = getMultipartTarget(Minecraft.getInstance().hitResult);
+                }
+                //未锁定时也使用支持自定义处决部位的视线检测。
+                if (target == null) {
+                    target = ExecutionHandler.getEntityLookedAt(event.player, ExecutionHandler.EXECUTION_DISTANCE);
+                }
                 if (target == null) {
                     lastEligibilityRequestTargetId = -1;
                     eligibilityTargetId = -1;
@@ -146,6 +161,15 @@ public class ExecutionHUD implements IGuiOverlay {
             showExecutionIcon = false;
             showAssassinationIcon = false;
         }
+    }
+
+    private static LivingEntity getMultipartTarget(HitResult hitResult) {
+        if (hitResult instanceof EntityHitResult entityHit &&
+                entityHit.getEntity() instanceof PartEntity<?> part &&
+                part.getParent() instanceof LivingEntity parent) {
+            return parent;
+        }
+        return null;
     }
 
     @Override

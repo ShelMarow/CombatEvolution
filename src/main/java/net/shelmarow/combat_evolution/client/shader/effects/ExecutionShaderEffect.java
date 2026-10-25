@@ -1,9 +1,12 @@
-package net.shelmarow.combat_evolution.client.shader;
+package net.shelmarow.combat_evolution.client.shader.effects;
 
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import net.shelmarow.combat_evolution.CombatEvolution;
+import net.shelmarow.combat_evolution.client.shader.CEFullscreenShaderEffect;
+import net.shelmarow.combat_evolution.client.shader.CEShaderContext;
+import net.shelmarow.combat_evolution.client.shader.CEShaderManager;
 
 @OnlyIn(Dist.CLIENT)
 public final class ExecutionShaderEffect extends CEFullscreenShaderEffect {
@@ -30,6 +33,10 @@ public final class ExecutionShaderEffect extends CEFullscreenShaderEffect {
     }
 
     public void trigger(float power, int time) {
+        if (!CEShaderManager.isEnabled()) {
+            active = false;
+            return;
+        }
         active = true;
         startTime = -1;
         totalTime = time;

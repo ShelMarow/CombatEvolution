@@ -71,6 +71,6 @@ public abstract class EFAttackAnimationMixin extends StaticAnimation {
             }
         }
 
-        cir.setReturnValue(returnValue);
+        //cir.setReturnValue(returnValue);
     }
 }

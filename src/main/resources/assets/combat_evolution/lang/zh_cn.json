@@ -77,6 +77,8 @@
   "config.combat_evolution.execution_enabled": "启用处决",
   "config.combat_evolution.server_config": "服务端配置",
   "config.combat_evolution.client_config_group": "客户端配置",
+  "config.combat_evolution.rendering": "渲染",
+  "config.combat_evolution.enable_shader_rendering": "启用战斗进化着色器特效",
   "config.combat_evolution.execution_tuning": "处决参数",
   "config.combat_evolution.execution_damage_to_player": "对玩家处决伤害倍率",
   "config.combat_evolution.damage_source_enabled": "对玩家启用处决伤害源",

@@ -36,6 +36,7 @@ public class CombatEvolutionConfigScreen extends Screen {
     private PaintedButton executionButton;
     private PaintedButton assassinationButton;
     private PaintedButton musicButton;
+    private PaintedButton shaderRenderingButton;
     private PaintedButton executionIconButton;
     private PaintedButton assassinationIconButton;
     private PaintedButton textDisplayButton;
@@ -57,6 +58,7 @@ public class CombatEvolutionConfigScreen extends Screen {
     private boolean showExecution;
     private boolean showAssassination;
     private boolean showPlayMusic;
+    private boolean enableShaderRendering;
     private boolean showIconDisplay;
     private boolean showAssassinationIconDisplay;
     private boolean showTextDisplay;
@@ -104,6 +106,7 @@ public class CombatEvolutionConfigScreen extends Screen {
             showExecution = CECommonConfig.ENABLED_EXECUTION.get();
             showAssassination = CECommonConfig.ENABLED_ASSASSINATION.get();
             showPlayMusic = CEClientConfig.PLAY_CE_MUSIC.get();
+            enableShaderRendering = CEClientConfig.ENABLE_SHADER_RENDERING.get();
             showIconDisplay = CEClientConfig.ICON_DISPLAY.get();
             showAssassinationIconDisplay = CEClientConfig.ASSASSINATION_ICON_DISPLAY.get();
             showTextDisplay = CEClientConfig.SHOW_TEXT_DISPLAY.get();
@@ -144,6 +147,12 @@ public class CombatEvolutionConfigScreen extends Screen {
                 stacked, labelWidth);
 
         addConfigGroup("config.combat_evolution.client_config_group");
+        addSection("config.combat_evolution.rendering");
+        shaderRenderingButton = addToggle("config.combat_evolution.enable_shader_rendering", enableShaderRendering, value -> {
+            enableShaderRendering = value;
+            shaderRenderingButton.setValue(value);
+        }, stacked, labelWidth);
+
         addSection("config.combat_evolution.hud_display");
         executionIconButton = addToggle("config.combat_evolution.icon_display", showIconDisplay, value -> {
             showIconDisplay = value;
@@ -305,6 +314,7 @@ public class CombatEvolutionConfigScreen extends Screen {
         CECommonConfig.EXECUTION_ITEM_BLACKLIST.set(blacklist);
         CECommonConfig.COMMON_SPEC.save();
         CEClientConfig.PLAY_CE_MUSIC.set(showPlayMusic);
+        CEClientConfig.ENABLE_SHADER_RENDERING.set(enableShaderRendering);
         CEClientConfig.HUD_TYPE.set(valueToSave);
         CEClientConfig.ICON_DISPLAY.set(showIconDisplay);
         CEClientConfig.ASSASSINATION_ICON_DISPLAY.set(showAssassinationIconDisplay);
