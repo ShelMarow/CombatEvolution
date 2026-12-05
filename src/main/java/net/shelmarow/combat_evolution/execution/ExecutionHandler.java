@@ -137,7 +137,7 @@ public class ExecutionHandler {
         }
 
         //处决保护，如果不是最后一击，实体会锁血，防止提前击杀
-        if(!damageSource.is(DamageTypeTags.BYPASSES_INVULNERABILITY) && damageSource.is(CEDamageTypeTags.EXECUTION) && !damageSource.is(CEDamageTypeTags.EXECUTION_FINISHED) && EXECUTION_TARGETS.containsKey(target.getUUID())) {
+        if(!damageSource.is(DamageTypeTags.BYPASSES_INVULNERABILITY) && !damageSource.is(CEDamageTypeTags.EXECUTION_FINISHED) && EXECUTION_TARGETS.containsKey(target.getUUID())) {
             float health = target.getHealth();
             if(amount >= health){
                 amount = health - 0.01F;

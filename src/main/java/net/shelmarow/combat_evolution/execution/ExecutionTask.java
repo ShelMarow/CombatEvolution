@@ -98,5 +98,20 @@ public class ExecutionTask extends TickTask {
         );
     }
 
+    public LivingEntity getExecutor() {
+        return executor;
+    }
+
+    public LivingEntity getTarget() {
+        return target;
+    }
+
+    public ExecutionTypeManager.Type getExecutionType() {
+        return executionType;
+    }
+
+    public ExecutionHandler.ExecutionTransform getTransform() {
+        return transform;
+    }
 }
 

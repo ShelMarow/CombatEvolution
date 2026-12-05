@@ -27,17 +27,11 @@ abstract class CEBehaviorLayoutScreen extends Screen {
     private final List<Border> sections = new ArrayList<>();
     private final List<Integer> headerLines = new ArrayList<>();
     private int openHeading = -1;
-    private final List<FoldHeader> foldHeaders = new ArrayList<>();
+    private final List<HelpArea> helpAreas = new ArrayList<>();
     private final List<CEDatapackButton> fixedButtons = new ArrayList<>();
     private int contentHeight, scroll;
     private boolean draggingScrollbar;
     private int scrollbarDragOffset;
-    private Component tooltipTitle, tooltipText;
-    private CEDatapackButton tooltipButton;
-    private double tooltipX, tooltipY;
-    private float tooltipAlpha;
-    private long tooltipLastUpdate;
-    private boolean tooltipPositionInitialized;
 
     CEBehaviorLayoutScreen(Screen parent, Component title) {
         super(title);
@@ -61,8 +55,9 @@ abstract class CEBehaviorLayoutScreen extends Screen {
         sections.clear();
         headerLines.clear();
         openHeading = -1;
-        foldHeaders.clear();
+        helpAreas.clear();
         fixedButtons.clear();
+        addFixedWidget(CEDatapackHelp.toggle(left, top, panelWidth));
         int endY = buildContent(viewportTop + 7);
         closeHeading(endY);
         contentHeight = Math.max(0, endY - viewportTop + 5);
@@ -104,10 +99,27 @@ abstract class CEBehaviorLayoutScreen extends Screen {
         textLines.add(new TextLine(text, x, y, color));
     }
 
+    protected int addHint(Component text, int y) {
+        return addHint(text, innerX + 2, y, Math.max(1, innerWidth - 4), 0xFFA8BACB);
+    }
+
+    protected int addInsetHint(Component text, int y, int color) {
+        return addHint(text, innerX + 14, y, Math.max(1, innerWidth - 28), color);
+    }
+
+    private int addHint(Component text, int x, int y, int textWidth, int color) {
+        for (var line : font.getSplitter().splitLines(text, textWidth, net.minecraft.network.chat.Style.EMPTY)) {
+            addText(Component.literal(line.getString()), x, y + 2, color);
+            y += 11;
+        }
+        return y + 6;
+    }
+
     protected int addHeading(Component title, int y) {
         closeHeading(y - 3);
         addText(Component.literal("|  " + font.plainSubstrByWidth(title.getString(), Math.max(1, innerWidth - 20))),
                 innerX + 3, y + 3, 0xFF8BE2FF);
+        addHelp(CEDatapackHelp.withTitle(title, CEDatapackHelp.label(title)), innerX, y, innerWidth, 20);
         headerLines.add(y);
         openHeading = y + 21;
         return y + 23;
@@ -135,11 +147,13 @@ abstract class CEBehaviorLayoutScreen extends Screen {
             }
         });
         button.setSectionHeader(true);
-        button.setCustomTooltip(Component.translatable("config.combat_evolution.datapack_section_tooltip."
-                + (collapsed ? "expand" : "collapse")));
+        Component sectionHelp = CEDatapackHelp.label(title);
+        Component foldHint = Component.translatable("config.combat_evolution.datapack_section_tooltip."
+                + (collapsed ? "expand" : "collapse"));
+        CEDatapackHelp.attach(button, CEDatapackHelp.withTitle(title,
+                sectionHelp == null ? foldHint : sectionHelp.copy().append("\n").append(foldHint)));
         addContentWidget(button);
         headerLines.add(y);
-        foldHeaders.add(new FoldHeader(button, title));
         return y + 24;
     }
 
@@ -169,38 +183,52 @@ abstract class CEBehaviorLayoutScreen extends Screen {
         int gap = 10;
         int cellWidth = columns == 2 ? (availableWidth - gap) / 2 : availableWidth;
         for (int index = 0; index < fields.size(); index += columns) {
+            int rowHeight = 42;
             for (int column = 0; column < columns && index + column < fields.size(); column++) {
                 Field field = fields.get(index + column);
                 int x = startX + column * (cellWidth + gap);
-                addField(target, field, x, y, cellWidth);
+                rowHeight = Math.max(rowHeight, addField(target, field, x, y, cellWidth));
             }
-            y += 42;
+            y += rowHeight;
         }
         return y;
     }
 
     protected int addFullWidthField(JsonObject target, Field field, int y) {
-        addField(target, field, innerX, y, innerWidth);
-        return y + 42;
+        return y + addField(target, field, innerX, y, innerWidth);
     }
 
     protected int addInsetFullWidthField(JsonObject target, Field field, int y) {
-        addField(target, field, innerX + 12, y, Math.max(1, innerWidth - 24));
-        return y + 42;
+        return y + addField(target, field, innerX + 12, y, Math.max(1, innerWidth - 24));
     }
 
     protected int addNumberPair(JsonObject target, String key, int y) {
         JsonArray values = array(target, key);
         while (values.size() < 2) values.add(values.size() == 0 ? 0 : 1);
         int gap = 10;
-        int cellWidth = Math.max(1, (innerWidth - gap) / 2);
+        boolean stacked = innerWidth < 390;
+        int cellWidth = stacked ? innerWidth : Math.max(1, (innerWidth - gap) / 2);
+        int labelHeight = 17;
+        for (int index = 0; index < 2; index++) {
+            Component label = Component.translatable("config.combat_evolution.datapack_field." + key + "_" + index);
+            labelHeight = Math.max(labelHeight, font.split(label, Math.max(1, cellWidth - 4)).size() * 10 + 5);
+        }
+        int rowHeight = labelHeight + 25;
         for (int index = 0; index < 2; index++) {
             int position = index;
-            int x = innerX + index * (cellWidth + gap);
+            int x = innerX + (stacked ? 0 : index * (cellWidth + gap));
+            int rowY = y + (stacked ? index * rowHeight : 0);
             Component label = Component.translatable("config.combat_evolution.datapack_field."
                     + key + "_" + index);
-            addText(label, x + 2, y + 2, 0xFFCBD6E2);
-            EditBox input = new EditBox(font, x, y + 17, cellWidth, 20, label);
+            int labelY = rowY + 2;
+            for (var line : font.getSplitter().splitLines(label, Math.max(1, cellWidth - 4), net.minecraft.network.chat.Style.EMPTY)) {
+                addText(Component.literal(line.getString()), x + 2, labelY, 0xFFCBD6E2);
+                labelY += 10;
+            }
+            EditBox input = new EditBox(font, x, rowY + labelHeight, cellWidth, 20, label);
+            Component help = CEDatapackHelp.field(target, key);
+            CEDatapackHelp.attach(input, CEDatapackHelp.withTitle(label, help));
+            addHelp(CEDatapackHelp.withTitle(label, help), x, rowY, cellWidth, labelHeight);
             input.setValue(values.get(index).getAsString());
             input.setResponder(raw -> {
                 try {
@@ -210,55 +238,116 @@ abstract class CEBehaviorLayoutScreen extends Screen {
             });
             addContentWidget(input);
         }
-        return y + 42;
+        return y + (stacked ? 2 : 1) * rowHeight;
     }
 
-    private void addField(JsonObject target, Field field, int x, int y, int fieldWidth) {
+    private int addField(JsonObject target, Field field, int x, int y, int fieldWidth) {
         String labelKey = "config.combat_evolution.datapack_field." + field.key.replace('.', '_');
+        if (field.key.equals("interruptedWindow") && field.kind == Kind.INTEGER_LIST)
+            labelKey = "config.combat_evolution.datapack_field.interruptedLevels";
         Component label = I18n.exists(labelKey) ? Component.translatable(labelKey) : Component.literal(field.key);
-        addText(Component.literal(font.plainSubstrByWidth(label.getString(), Math.max(1, fieldWidth - 4))),
-                x + 2, y + 2, 0xFFCBD6E2);
+        int labelY = y + 2;
+        for (var line : font.getSplitter().splitLines(label, Math.max(1, fieldWidth - 4), net.minecraft.network.chat.Style.EMPTY)) {
+            addText(Component.literal(line.getString()), x + 2, labelY, 0xFFCBD6E2);
+            labelY += 10;
+        }
+        int inputY = Math.max(y + 17, labelY + 3);
+        Component help = CEDatapackHelp.withTitle(label, CEDatapackHelp.field(target, field.key));
+        addHelp(help, x, y, fieldWidth, inputY - y);
+        addFieldControl(target, field, x, inputY, fieldWidth, label, help);
+        return Math.max(42, inputY - y + 25);
+    }
+
+    /** 条件与事件使用行内标签，宽屏并排，窄屏自动转为单列。 */
+    protected int addCompactFields(JsonObject target, List<Field> fields, int y) {
+        int x = innerX + 10;
+        int available = Math.max(1, innerWidth - 20);
+        int columns = fields.size() >= 3 && available >= 450 ? 3
+                : fields.size() >= 2 && available >= 300 ? 2 : 1;
+        int gap = 8;
+        int cellWidth = Math.max(1, (available - gap * (columns - 1)) / columns);
+        boolean stacked = cellWidth < 130;
+        int rowHeight = stacked ? 36 : 24;
+        for (int index = 0; index < fields.size(); index++) {
+            Field field = fields.get(index);
+            int cellX = x + index % columns * (cellWidth + gap);
+            int cellY = y + index / columns * rowHeight;
+            String labelKey = "config.combat_evolution.datapack_field." + field.key.replace('.', '_');
+            Component label = I18n.exists(labelKey) ? Component.translatable(labelKey) : Component.literal(field.key);
+            Component help = CEDatapackHelp.withTitle(label, CEDatapackHelp.field(target, field.key));
+            int labelWidth = stacked ? cellWidth : Math.max(32, Math.min(cellWidth * 43 / 100, font.width(label) + 5));
+            int inputX = stacked ? cellX : cellX + labelWidth + 4;
+            int inputY = cellY + (stacked ? 12 : 0);
+            int inputWidth = stacked ? cellWidth : Math.max(1, cellWidth - labelWidth - 4);
+            String visibleLabel = font.plainSubstrByWidth(label.getString(), Math.max(1, labelWidth - 2));
+            addText(Component.literal(visibleLabel), cellX + 1, cellY + (stacked ? 0 : 6), 0xFFCBD6E2);
+            addHelp(help, cellX, cellY, labelWidth, stacked ? 12 : 20);
+            addFieldControl(target, field, inputX, inputY, inputWidth, label, help);
+        }
+        return y + (fields.size() + columns - 1) / columns * rowHeight;
+    }
+
+    private void addFieldControl(JsonObject target, Field field, int x, int inputY, int fieldWidth,
+                                 Component label, Component help) {
         String current = readValue(target, field);
         if (field.kind == Kind.BOOLEAN) {
-            CEDatapackButton button = new CEDatapackButton(x, y + 17, fieldWidth, 20,
-                    booleanLabel(current), false, () -> {});
+            CEDatapackButton button = new CEDatapackButton(x, inputY, fieldWidth, 20,
+                    booleanLabel(field, current), false, () -> {});
             button.setAction(() -> {
                 boolean next = !Boolean.parseBoolean(readValue(target, field));
                 writeValue(target, field, Boolean.toString(next));
-                button.setMessage(booleanLabel(Boolean.toString(next)));
+                button.setMessage(booleanLabel(field, Boolean.toString(next)));
                 if (field.key.equals("canInsertGlobalBehavior")) minecraft.setScreen(this);
             });
+            CEDatapackHelp.attach(button, help);
             addContentWidget(button);
         } else if (field.kind == Kind.SELECT || field.kind == Kind.CYCLE) {
-            CEDatapackButton button = new CEDatapackButton(x, y + 17, fieldWidth, 20,
+            CEDatapackButton button = new CEDatapackButton(x, inputY, fieldWidth, 20,
                     optionLabel(field, current), false, () -> {});
             button.setAction(() -> {
                 if (field.kind == Kind.CYCLE) {
-                    int next = (field.options.indexOf(readValue(target, field)) + 1) % field.options.size();
+                    String value = readValue(target, field);
+                    int index = -1;
+                    for (int i = 0; i < field.options.size(); i++)
+                        if (field.options.get(i).equalsIgnoreCase(value)) index = i;
+                    int next = (index + 1) % field.options.size();
                     String chosen = field.options.get(next);
                     writeValue(target, field, chosen);
                     button.setMessage(optionLabel(field, chosen));
                     if (field.key.equals("interruptType") || field.key.equals("counterType")
-                            || field.key.equals("type")) minecraft.setScreen(this);
+                            || field.key.equals("type") || field.key.equals("side")) minecraft.setScreen(this);
                 } else minecraft.setScreen(new CEDatapackOptionSelectionScreen(this, label,
                         field.options, current, chosen -> {
                     writeValue(target, field, chosen);
                     button.setMessage(optionLabel(field, chosen));
-                }));
+                }).withHelp(value -> CEDatapackHelp.field(target, field.key)));
             });
+            CEDatapackHelp.attach(button, help);
             addContentWidget(button);
         } else {
-            EditBox input = new EditBox(font, x, y + 17, fieldWidth, 20, label);
-            input.setMaxLength(512);
+            EditBox input = new EditBox(font, x, inputY, fieldWidth, 20, label);
+            input.setMaxLength(field.kind == Kind.INTEGER_LIST || field.key.equals("command") ? 32767 : 512);
             input.setValue(current);
-            input.setResponder(value -> writeValue(target, field, value));
+            CEDatapackHelp.attach(input, help);
+            input.setResponder(value -> {
+                boolean valid = writeValue(target, field, value);
+                input.setTextColor(valid ? 0xFFE0E0E0 : 0xFFFF8585);
+                CEDatapackHelp.validation(input, help, valid ? null : Component.translatable(
+                        "config.combat_evolution.datapack_invalid_field", label));
+            });
             addContentWidget(input);
         }
     }
 
     private Component optionLabel(Field field, String value) {
-        String key = "config.combat_evolution.datapack_option." + field.key + "." + value;
-        return field.kind == Kind.CYCLE && I18n.exists(key) ? Component.translatable(key) : Component.literal(value);
+        return optionLabel(field.key, value);
+    }
+
+    static Component optionLabel(String field, String value) {
+        String option = field.equals("side") || field.equals("stunType")
+                ? value.toLowerCase(java.util.Locale.ROOT) : value;
+        String key = "config.combat_evolution.datapack_option." + field + "." + option;
+        return I18n.exists(key) ? Component.translatable(key) : Component.literal(value);
     }
 
     protected int addAction(Component title, int y, int buttonWidth, boolean primary, Runnable action) {
@@ -303,6 +392,10 @@ abstract class CEBehaviorLayoutScreen extends Screen {
         return y + 30;
     }
 
+    protected void addHelp(Component help, int x, int y, int areaWidth, int areaHeight) {
+        if (help != null) helpAreas.add(new HelpArea(help, x, y, areaWidth, areaHeight));
+    }
+
     protected void addContentWidget(AbstractWidget widget) {
         contentWidgets.add(new PlacedWidget(widget, widget.getY()));
         addRenderableWidget(widget);
@@ -324,16 +417,16 @@ abstract class CEBehaviorLayoutScreen extends Screen {
         return value.isJsonPrimitive() ? value.getAsString() : field.defaultValue;
     }
 
-    private static void writeValue(JsonObject root, Field field, String raw) {
+    protected static boolean writeValue(JsonObject root, Field field, String raw) {
         String value = raw.trim();
-        if (field.key.equals("interruptType") && value.equalsIgnoreCase("NONE")) {
-            removePath(root, field.key);
-            removePath(root, "interruptedWindow");
-            return;
+        if (field.key.equals("interruptType")) {
+            CEDatapackEditorData.setInterruptType(root, value);
+            return true;
         }
         if (value.isEmpty()) {
+            if (field.key.equals("interruptedWindow")) return false;
             removePath(root, field.key);
-            return;
+            return true;
         }
         try {
             JsonElement parsed = switch (field.kind) {
@@ -344,22 +437,20 @@ abstract class CEBehaviorLayoutScreen extends Screen {
                     double number = Double.parseDouble(value);
                     yield Double.isFinite(number) ? new JsonPrimitive(number) : null;
                 }
-                case STRING_LIST, NUMBER_LIST -> {
+                case INTEGER_LIST -> CEDatapackEditorData.integerList(value);
+                case STRING_LIST -> {
                     JsonArray values = new JsonArray();
                     for (String part : value.split(",")) {
                         String item = part.trim();
                         if (item.isEmpty()) continue;
-                        if (field.kind == Kind.STRING_LIST) values.add(item);
-                        else {
-                            double number = Double.parseDouble(item);
-                            if (!Double.isFinite(number)) throw new NumberFormatException();
-                            values.add(number);
-                        }
+                        values.add(item);
                     }
                     yield values;
                 }
             };
             if (parsed != null) {
+                if (field.key.equals("interruptedWindow") && parsed.isJsonArray() && parsed.getAsJsonArray().isEmpty())
+                    return false;
                 setPath(root, field.key, parsed);
                 if (field.key.equals("type")) {
                     if (value.equals("TICK")) {
@@ -380,15 +471,11 @@ abstract class CEBehaviorLayoutScreen extends Screen {
                     if (!value.equals("RANDOM")) removePath(root, "counterChance");
                     if (!value.equals("END")) removePath(root, "maxGuardHit");
                 }
-                if (field.key.equals("interruptType") && path(root, "interruptedWindow") == null) {
-                    JsonArray window = new JsonArray();
-                    window.add(value.equalsIgnoreCase("TIME") ? 0.0 : 1.0);
-                    if (value.equalsIgnoreCase("TIME")) window.add(1.0);
-                    setPath(root, "interruptedWindow", window);
-                }
+                return true;
             }
-        } catch (NumberFormatException ignored) {
+        } catch (NumberFormatException | ArithmeticException ignored) {
         }
+        return false;
     }
 
     private static JsonElement path(JsonObject root, String key) {
@@ -421,7 +508,8 @@ abstract class CEBehaviorLayoutScreen extends Screen {
         current.remove(parts[parts.length - 1]);
     }
 
-    private Component booleanLabel(String value) {
+    private Component booleanLabel(Field field, String value) {
+        if (field.key.equals("onTarget")) return optionLabel("onTarget", value);
         return Boolean.parseBoolean(value) ? Component.translatable("config.combat_evolution.on")
                 : Component.translatable("config.combat_evolution.off");
     }
@@ -532,7 +620,7 @@ abstract class CEBehaviorLayoutScreen extends Screen {
         graphics.fill(left, bottom - 1, left + panelWidth, bottom, 0xFF3A4656);
         graphics.fill(left, top, left + 1, bottom, 0xFF3A4656);
         graphics.fill(left + panelWidth - 1, top, left + panelWidth, bottom, 0xFF3A4656);
-        graphics.drawCenteredString(font, title, width / 2, top + 11, 0xFFF1F5F9);
+        CEDatapackHelp.drawTitle(graphics, font, title, left, panelWidth, top + 11);
         graphics.enableScissor(left + 7, viewportTop, left + panelWidth - 7, viewportBottom);
         for (int headerY : headerLines) {
             int y = headerY - scroll;
@@ -597,74 +685,21 @@ abstract class CEBehaviorLayoutScreen extends Screen {
             graphics.fill(x, viewportTop, x + 4, viewportBottom, 0xFF1B2530);
             graphics.fill(x, thumbTop(), x + 4, thumbTop() + thumbHeight(), 0xFF71869A);
         }
-        drawFoldTooltip(graphics, mouseX, mouseY);
-    }
-
-    private void drawFoldTooltip(GuiGraphics graphics, int mouseX, int mouseY) {
-        FoldHeader hovered = null;
+        Component labelHelp = null;
         if (mouseY >= viewportTop && mouseY < viewportBottom) {
-            for (FoldHeader header : foldHeaders) {
-                CEDatapackButton button = header.button;
-                if (button.visible && mouseX >= button.getX() && mouseX < button.getX() + button.getWidth()
-                        && mouseY >= button.getY() && mouseY < button.getY() + button.getHeight()) {
-                    hovered = header;
+            for (HelpArea area : helpAreas) {
+                int y = area.y - scroll;
+                if (mouseX >= area.x && mouseX < area.x + area.width && mouseY >= y && mouseY < y + area.height) {
+                    labelHelp = area.help;
                     break;
                 }
             }
         }
-        long now = System.nanoTime() / 1_000_000L;
-        long elapsed = tooltipLastUpdate == 0 ? 16 : Math.min(50, Math.max(0, now - tooltipLastUpdate));
-        tooltipLastUpdate = now;
-        if (hovered != null) {
-            if (tooltipButton != hovered.button) {
-                tooltipButton = hovered.button;
-                tooltipTitle = hovered.title;
-                tooltipText = hovered.button.getCustomTooltip();
-            }
-            int textWidth = Math.max(font.width(tooltipTitle), font.width(tooltipText));
-            int boxWidth = Math.max(1, Math.min(width - 8, textWidth + 20));
-            int targetX = mouseX + 14;
-            if (targetX + boxWidth > width - 4) targetX = mouseX - boxWidth - 14;
-            targetX = Math.max(4, Math.min(targetX, width - boxWidth - 4));
-            int targetY = mouseY + 14;
-            if (targetY + 36 > height - 4) targetY = mouseY - 46;
-            targetY = Math.max(4, Math.min(targetY, height - 40));
-            float movement = 1.0F - (float) Math.exp(-elapsed / 85.0F);
-            if (!tooltipPositionInitialized) {
-                tooltipX = targetX;
-                tooltipY = targetY;
-                tooltipPositionInitialized = true;
-            } else {
-                tooltipX += (targetX - tooltipX) * movement;
-                tooltipY += (targetY - tooltipY) * movement;
-            }
-            tooltipAlpha = Math.min(1.0F, tooltipAlpha + elapsed / 110.0F);
-        } else {
-            tooltipAlpha = Math.max(0.0F, tooltipAlpha - elapsed / 110.0F);
-        }
-        if (tooltipAlpha <= 0 || tooltipTitle == null || tooltipText == null) return;
-        int textWidth = Math.max(font.width(tooltipTitle), font.width(tooltipText));
-        int boxWidth = Math.max(1, Math.min(width - 8, textWidth + 20));
-        int x = Math.max(4, Math.min((int) tooltipX, width - boxWidth - 4));
-        int y = Math.max(4, Math.min((int) tooltipY, height - 40));
-        int alpha = Math.round(tooltipAlpha * 255);
-        graphics.pose().pushPose();
-        graphics.pose().translate(0, Math.round((1.0F - tooltipAlpha) * 3), 400);
-        graphics.fill(x, y, x + boxWidth, y + 36, fadeColor(0xF0161D27, alpha));
-        graphics.fill(x, y, x + boxWidth, y + 1, fadeColor(0xFF64D2FF, alpha));
-        graphics.fill(x, y, x + 2, y + 36, fadeColor(0xFF64D2FF, alpha));
-        graphics.drawString(font, font.plainSubstrByWidth(tooltipTitle.getString(), Math.max(1, boxWidth - 20)),
-                x + 10, y + 5, fadeColor(0xFF8BE2FF, alpha));
-        graphics.drawString(font, font.plainSubstrByWidth(tooltipText.getString(), Math.max(1, boxWidth - 20)),
-                x + 10, y + 18, fadeColor(0xFFEAF7FC, alpha));
-        graphics.pose().popPose();
+        CEDatapackHelp.render(this, graphics, font, mouseX, mouseY, labelHelp, false,
+                widget -> fixedButtons.contains(widget) || mouseY >= viewportTop && mouseY < viewportBottom);
     }
 
-    private static int fadeColor(int color, int alpha) {
-        return ((color >>> 24) * alpha / 255 << 24) | (color & 0x00FFFFFF);
-    }
-
-    protected enum Kind { STRING, INTEGER, DECIMAL, BOOLEAN, SELECT, CYCLE, STRING_LIST, NUMBER_LIST }
+    protected enum Kind { STRING, INTEGER, DECIMAL, BOOLEAN, SELECT, CYCLE, STRING_LIST, INTEGER_LIST }
 
     protected record Field(String key, Kind kind, String defaultValue, List<String> options) {
         static Field text(String key, String value) { return new Field(key, Kind.STRING, value, List.of()); }
@@ -674,11 +709,11 @@ abstract class CEBehaviorLayoutScreen extends Screen {
         static Field select(String key, String value, String... options) { return new Field(key, Kind.SELECT, value, List.of(options)); }
         static Field cycle(String key, String value, String... options) { return new Field(key, Kind.CYCLE, value, List.of(options)); }
         static Field stringList(String key) { return new Field(key, Kind.STRING_LIST, "", List.of()); }
-        static Field numberList(String key) { return new Field(key, Kind.NUMBER_LIST, "", List.of()); }
+        static Field integerList(String key) { return new Field(key, Kind.INTEGER_LIST, "", List.of()); }
     }
 
     private record PlacedWidget(AbstractWidget widget, int y) { }
     private record TextLine(Component text, int x, int y, int color) { }
+    private record HelpArea(Component help, int x, int y, int width, int height) { }
     private record Border(int top, int bottom, boolean item) { }
-    private record FoldHeader(CEDatapackButton button, Component title) { }
 }

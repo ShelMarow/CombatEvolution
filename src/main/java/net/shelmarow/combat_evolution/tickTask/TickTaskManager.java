@@ -1,5 +1,7 @@
 package net.shelmarow.combat_evolution.tickTask;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -23,6 +25,10 @@ public class TickTaskManager {
                 iterator.remove();
             }
         }
+    }
+
+    public static @Nullable TickTask getTask(UUID uuid) {
+        return taskMap.get(uuid);
     }
 }
 

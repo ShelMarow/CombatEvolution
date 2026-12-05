@@ -23,6 +23,7 @@ import net.shelmarow.combat_evolution.client.particle.CEParticles;
 import net.shelmarow.combat_evolution.command.CEEntityCommand;
 import net.shelmarow.combat_evolution.command.CEExecutionCommand;
 import net.shelmarow.combat_evolution.command.CEParticleCommand;
+import net.shelmarow.combat_evolution.command.CEScreenShakeCommand;
 import net.shelmarow.combat_evolution.config.CEClientConfig;
 import net.shelmarow.combat_evolution.config.CECommonConfig;
 import net.shelmarow.combat_evolution.config.screen.CombatEvolutionConfigScreen;
@@ -101,6 +102,7 @@ public class CombatEvolution {
         CEParticleCommand.register(event.getDispatcher());
         CEExecutionCommand.register(event.getDispatcher());
         CEEntityCommand.register(event.getDispatcher());
+        CEScreenShakeCommand.register(event.getDispatcher());
     }
 
 }

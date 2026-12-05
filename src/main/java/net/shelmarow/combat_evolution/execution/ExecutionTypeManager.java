@@ -15,6 +15,8 @@ import org.apache.commons.lang3.function.TriFunction;
 import org.jetbrains.annotations.Nullable;
 import yesman.epicfight.api.animation.AnimationManager;
 import yesman.epicfight.api.animation.types.StaticAnimation;
+import yesman.epicfight.api.model.Armature;
+import yesman.epicfight.gameasset.Armatures;
 import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 import yesman.epicfight.world.capabilities.item.CapabilityItem;
 import yesman.epicfight.world.capabilities.item.Style;
@@ -40,7 +42,8 @@ public class ExecutionTypeManager {
     public static final Type SWORD_TYPE = creatExecutionType(
             ResourceLocation.fromNamespaceAndPath(CombatEvolution.MOD_ID, "sword"),
             ExecutionSkillAnimations.EXECUTION_SWORD, ExecutionSkillAnimations.EXECUTED_FULL,
-            new Vec3(1.35,0,0),-10,100
+            new Vec3(1.35,0,0),-10,100,
+            Map.of(Armatures.BIPED.registryName(), ResourceLocation.fromNamespaceAndPath("epicfight", "biped/skill/guard_break2"))
     );
 
     public static final Type DAGGER_TYPE = creatExecutionType(
@@ -119,7 +122,7 @@ public class ExecutionTypeManager {
     );
 
 
-    public static final Type ASSASSINATION_DAGGER_TYPE = creatExecutionType(
+    public static final Type ASSASSINATION_DAGGER_TYPE = creatAssassinationType(
             ResourceLocation.fromNamespaceAndPath(CombatEvolution.MOD_ID, "assassination_dagger"),
             ExecutionSkillAnimations.EXECUTION_DAGGER, ExecutionSkillAnimations.ASSASSINATION,
             new Vec3(-0.65,0,0),0,100
@@ -262,8 +265,22 @@ public class ExecutionTypeManager {
         return type;
     }
 
+    public static Type creatExecutionType(ResourceLocation id, AnimationManager.AnimationAccessor<? extends ExecutionAttackAnimation> executionAnimation, AnimationManager.AnimationAccessor<? extends ExecutionHitAnimation> executedAnimation, Vec3 offset, float rotationOffset, int totalTick,
+                                          Map<ResourceLocation, ResourceLocation> deathAnimationsByArmature){
+        Type type = new Type(executionAnimation, executedAnimation, offset, rotationOffset, totalTick, deathAnimationsByArmature);
+        EXECUTION_TYPES.put(id, type);
+        return type;
+    }
+
     public static Type creatAssassinationType(ResourceLocation id, AnimationManager.AnimationAccessor<? extends ExecutionAttackAnimation> executionAnimation, AnimationManager.AnimationAccessor<? extends ExecutionHitAnimation> executedAnimation, Vec3 offset, float rotationOffset, int totalTick) {
         Type type = new Type(executionAnimation, executedAnimation, offset, rotationOffset, totalTick);
+        ASSASSINATION_TYPES.put(id, type);
+        return type;
+    }
+
+    public static Type creatAssassinationType(ResourceLocation id, AnimationManager.AnimationAccessor<? extends ExecutionAttackAnimation> executionAnimation, AnimationManager.AnimationAccessor<? extends ExecutionHitAnimation> executedAnimation, Vec3 offset, float rotationOffset, int totalTick,
+                                              Map<ResourceLocation, ResourceLocation> deathAnimationsByArmature) {
+        Type type = new Type(executionAnimation, executedAnimation, offset, rotationOffset, totalTick, deathAnimationsByArmature);
         ASSASSINATION_TYPES.put(id, type);
         return type;
     }
@@ -311,6 +328,7 @@ public class ExecutionTypeManager {
     public static class Type{
         private final AnimationManager.AnimationAccessor<? extends StaticAnimation> executionAnimation;
         private final AnimationManager.AnimationAccessor<? extends StaticAnimation> executedAnimation;
+        private final Map<ResourceLocation, ResourceLocation> deathAnimationsByArmature;
         private final Vec3 offset;
         private final float rotationOffset;
         private final int totalTick;
@@ -318,6 +336,7 @@ public class ExecutionTypeManager {
             参数说明
             executionAnimation：处决者使用的动画
             executedAnimation：被处决者播放的动画
+            deathAnimationsByArmature：骨架资源 ID 到处决死亡动画资源 ID 的映射
             offset：处决位置的偏移
                 其中x为前后偏移，正数远离
                 y为高度偏移，一般不调整
@@ -328,11 +347,18 @@ public class ExecutionTypeManager {
 
         @Deprecated
         public Type(AnimationManager.AnimationAccessor<? extends StaticAnimation> executionAnimation, AnimationManager.AnimationAccessor<? extends StaticAnimation> executedAnimation, Vec3 offset, float rotationOffset, int totalTick) {
+            this(executionAnimation, executedAnimation, offset, rotationOffset, totalTick, Map.of());
+        }
+
+        @Deprecated
+        public Type(AnimationManager.AnimationAccessor<? extends StaticAnimation> executionAnimation, AnimationManager.AnimationAccessor<? extends StaticAnimation> executedAnimation, Vec3 offset, float rotationOffset, int totalTick,
+                    Map<ResourceLocation, ResourceLocation> deathAnimationsByArmature) {
             this.executionAnimation = executionAnimation;
             this.executedAnimation = executedAnimation;
             this.offset = offset;
             this.rotationOffset = rotationOffset;
             this.totalTick = totalTick;
+            this.deathAnimationsByArmature = Map.copyOf(deathAnimationsByArmature);
         }
 
         public AnimationManager.AnimationAccessor<? extends StaticAnimation> executionAnimation(){
@@ -341,6 +367,16 @@ public class ExecutionTypeManager {
 
         public AnimationManager.AnimationAccessor<? extends StaticAnimation> executedAnimation(){
             return executedAnimation;
+        }
+
+        public @Nullable AnimationManager.AnimationAccessor<? extends StaticAnimation> getDeathAnimation(@Nullable Armature armature) {
+            if (armature == null || deathAnimationsByArmature.isEmpty()) {
+                return null;
+            }
+
+            ResourceLocation armatureId = ResourceLocation.tryParse(armature.toString());
+            ResourceLocation animationId = armatureId == null ? null : deathAnimationsByArmature.get(armatureId);
+            return animationId == null ? null : AnimationManager.byKey(animationId);
         }
 
         public Vec3 offset(){

@@ -58,6 +58,7 @@ final class CEDatapackEntitySelectionScreen extends Screen {
         left = (width - widthBound) / 2;
         top = Math.min(10, Math.max(0, height / 10));
         bottom = Math.max(top + 1, height - 10);
+        addRenderableWidget(CEDatapackHelp.toggle(left, top, widthBound));
         searchBox = new EditBox(font, left + 16, top + 36, Math.max(1, widthBound - 32), 20,
                 Component.translatable("config.combat_evolution.datapack_search"));
         searchBox.setHint(Component.translatable("config.combat_evolution.datapack_search_hint"));
@@ -168,7 +169,7 @@ final class CEDatapackEntitySelectionScreen extends Screen {
         renderBackground(graphics);
         graphics.fill(0, 0, width, height, 0xB0090D13);
         drawPanel(graphics, left, top, widthBound, bottom - top);
-        graphics.drawCenteredString(font, title, width / 2, top + 12, 0xFFF1F5F9);
+        CEDatapackHelp.drawTitle(graphics, font, title, left, widthBound, top + 12);
         graphics.drawString(font, Component.translatable("config.combat_evolution.datapack_entity_results", filtered.size()),
                 left + 16, top + 61, 0xFF64D2FF);
         graphics.fill(left + 12, listTop, left + widthBound - 12, listBottom, 0xA91D2632);
@@ -191,6 +192,7 @@ final class CEDatapackEntitySelectionScreen extends Screen {
                 filtered.size(), visibleRows(), scroll);
         CEDatapackViewport.drawDividers(graphics, left + 12, left + widthBound - 12, listTop, listBottom);
         super.render(graphics, mouseX, mouseY, partialTick);
+        CEDatapackHelp.render(this, graphics, font, mouseX, mouseY);
     }
 
     private void drawPanel(GuiGraphics graphics, int x, int y, int panelWidth, int panelHeight) {

@@ -74,7 +74,6 @@ public class BehaviorUtils {
     }
 
     public static void changeCurrentBehavior(MobPatch<?> entityPatch, String rootName, String behaviorName, boolean ignoreCondition) {
-        stopCurrentBehavior(entityPatch.getOriginal());
         CECombatBehaviors<?> combatBehaviors = getCECombatBehaviors(entityPatch);
         if (combatBehaviors != null) {
             combatBehaviors.changeBehavior(entityPatch, rootName, behaviorName, ignoreCondition);

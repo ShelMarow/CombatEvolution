@@ -21,6 +21,7 @@ class CEDatapackFormScreen extends Screen {
     private final Screen parent;
     private final JsonObject target;
     private final List<Field> fields;
+    private final java.util.function.Function<JsonObject, Component> validator;
     private final List<Row> rows = new ArrayList<>();
     private final List<CEDatapackButton> fixedButtons = new ArrayList<>();
     private int panelLeft;
@@ -37,10 +38,16 @@ class CEDatapackFormScreen extends Screen {
     private Component error = Component.empty();
 
     CEDatapackFormScreen(Screen parent, JsonObject target, Component title, List<Field> fields) {
+        this(parent, target, title, fields, updated -> Component.empty());
+    }
+
+    CEDatapackFormScreen(Screen parent, JsonObject target, Component title, List<Field> fields,
+                         java.util.function.Function<JsonObject, Component> validator) {
         super(title);
         this.parent = parent;
         this.target = target;
         this.fields = fields;
+        this.validator = validator;
     }
 
     @Override
@@ -65,6 +72,9 @@ class CEDatapackFormScreen extends Screen {
 
         rows.clear();
         fixedButtons.clear();
+        CEDatapackButton helpToggle = CEDatapackHelp.toggle(panelLeft, panelTop, panelWidth);
+        fixedButtons.add(helpToggle);
+        addRenderableWidget(helpToggle);
         for (int index = 0; index < fields.size(); index++) {
             Field field = fields.get(index);
             int y = viewportTop + (index - scroll) * rowHeight;
@@ -83,18 +93,30 @@ class CEDatapackFormScreen extends Screen {
                 rows.add(new Row(field, label, button, null, innerX, y));
             } else if (field.type == Type.SELECT) {
                 CEDatapackButton button = new CEDatapackButton(fieldX, fieldY, controlWidth, 20,
-                        Component.literal(field.value), false, () -> {});
+                        CEBehaviorLayoutScreen.optionLabel(field.key, field.value), false, () -> {});
                 button.setAction(() -> minecraft.setScreen(new CEDatapackOptionSelectionScreen(this,
-                        label, field.options, field.value, selected -> field.value = selected)));
+                        label, field.options, field.value, selected -> field.value = selected,
+                        value -> CEBehaviorLayoutScreen.optionLabel(field.key, value),
+                        Component.translatable("config.combat_evolution.datapack_option_search_hint")).withHelp(value -> CEDatapackHelp.field(target, field.key))));
+                addRenderableWidget(button);
+                rows.add(new Row(field, label, button, null, innerX, y));
+            } else if (field.type == Type.DAMAGE_TAGS) {
+                CEDatapackButton button = new CEDatapackButton(fieldX, fieldY, controlWidth, 20,
+                        Component.translatable("config.combat_evolution.damage_tags_count",
+                                CEDamageTagSelectionData.selection(field.value).size()), false, () -> {});
+                button.setAction(() -> minecraft.setScreen(new CEDamageTagSelectionScreen(this,
+                        field.value, selected -> field.value = String.join(", ", selected))));
                 addRenderableWidget(button);
                 rows.add(new Row(field, label, button, null, innerX, y));
             } else {
                 EditBox input = new EditBox(font, fieldX, fieldY, controlWidth, 20, label);
+                input.setMaxLength(field.key.equals("command") ? 32767 : 512);
                 input.setValue(field.value);
-                input.setMaxLength(512);
                 addRenderableWidget(input);
                 rows.add(new Row(field, label, input, input, innerX, y));
             }
+            CEDatapackHelp.attach(rows.get(rows.size() - 1).widget,
+                    CEDatapackHelp.withTitle(label, CEDatapackHelp.field(target, field.key)));
         }
         positionRows();
 
@@ -149,6 +171,8 @@ class CEDatapackFormScreen extends Screen {
                 return;
             }
         }
+        error = validator.apply(updated);
+        if (!error.getString().isEmpty()) return;
         target.entrySet().clear();
         updated.entrySet().forEach(entry -> target.add(entry.getKey(), entry.getValue().deepCopy()));
         if (minecraft != null) minecraft.setScreen(parent);
@@ -170,6 +194,7 @@ class CEDatapackFormScreen extends Screen {
                     yield new JsonPrimitive(number);
                 }
                 case STRING, SELECT -> new JsonPrimitive(value);
+                case DAMAGE_TAGS -> CEDamageTagSelectionData.toJson(CEDamageTagSelectionData.selection(value));
                 case STRING_LIST, INTEGER_LIST -> {
                     JsonArray array = new JsonArray();
                     for (String part : value.split(",")) {
@@ -284,7 +309,7 @@ class CEDatapackFormScreen extends Screen {
         renderBackground(graphics);
         graphics.fill(0, 0, width, height, 0xB0090D13);
         drawPanel(graphics);
-        graphics.drawCenteredString(font, title, width / 2, panelTop + 14, 0xFFF1F5F9);
+        CEDatapackHelp.drawTitle(graphics, font, title, panelLeft, panelWidth, panelTop + 11);
         graphics.enableScissor(panelLeft + 6, viewportTop, panelLeft + panelWidth - 6, viewportBottom);
         for (Row row : rows) {
             if (row.y + rowHeight <= viewportTop || row.y >= viewportBottom) continue;
@@ -306,6 +331,17 @@ class CEDatapackFormScreen extends Screen {
         }
         graphics.fill(panelLeft + 12, footerTop, panelLeft + panelWidth - 12, footerTop + 1, 0xFF46576B);
         if (!error.getString().isEmpty()) graphics.drawString(font, error, panelLeft + 16, footerTop + 6, 0xFFFF8585);
+        Component help = null;
+        if (mouseY >= viewportTop && mouseY < viewportBottom) for (Row row : rows) {
+            int labelRight = compact ? panelLeft + panelWidth - 16 : row.widget.getX() - 6;
+            int labelBottom = compact ? row.y + 19 : row.y + rowHeight;
+            if (mouseX >= row.labelX && mouseX < labelRight && mouseY >= row.y && mouseY < labelBottom) {
+                help = CEDatapackHelp.withTitle(row.label, CEDatapackHelp.field(target, row.field.key));
+                break;
+            }
+        }
+        CEDatapackHelp.render(this, graphics, font, mouseX, mouseY, help, false,
+                widget -> fixedButtons.contains(widget) || mouseY >= viewportTop && mouseY < viewportBottom);
     }
 
     private void drawPanel(GuiGraphics graphics) {
@@ -322,6 +358,7 @@ class CEDatapackFormScreen extends Screen {
         INTEGER,
         DECIMAL,
         SELECT,
+        DAMAGE_TAGS,
         STRING_LIST,
         INTEGER_LIST
     }
@@ -348,6 +385,7 @@ class CEDatapackFormScreen extends Screen {
             return new Field(key, Type.SELECT, defaultValue, List.of(options));
         }
         static Field stringList(String key) { return new Field(key, Type.STRING_LIST, "", List.of()); }
+        static Field damageTags() { return new Field("damage_tags", Type.DAMAGE_TAGS, "", List.of()); }
         static Field integerList(String key) { return new Field(key, Type.INTEGER_LIST, "", List.of()); }
     }
 

@@ -13,13 +13,16 @@ import net.minecraftforge.api.distmarker.OnlyIn;
 import net.shelmarow.combat_evolution.CombatEvolution;
 import net.shelmarow.combat_evolution.client.shader.effects.ExecutionShaderEffect;
 import net.shelmarow.combat_evolution.config.CEClientConfig;
-import net.shelmarow.combat_evolution.mixins.client.LevelRendererAccessor;
+import net.shelmarow.combat_evolution.mixins.client.BlendModeAccessor;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL15C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
+import org.lwjgl.opengl.GL40C;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.ARBDrawBuffersBlend;
 import org.lwjgl.BufferUtils;
 
 import java.util.ArrayList;
@@ -28,9 +31,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.function.BooleanSupplier;
+import org.joml.Matrix4f;
+import org.joml.Matrix3f;
+import com.mojang.blaze3d.vertex.VertexSorting;
 
 @OnlyIn(Dist.CLIENT)
 public final class CEShaderManager {
@@ -43,6 +52,7 @@ public final class CEShaderManager {
 
     private static final Map<ResourceLocation, CEShaderEffect> EFFECTS = new LinkedHashMap<>();
     private static final Map<ResourceLocation, TextureTarget> EFFECT_TARGETS = new LinkedHashMap<>();
+    private static final Set<CEShaderEffect> FAILED_EFFECTS = Collections.newSetFromMap(new IdentityHashMap<>());
     private static TextureTarget pipelineSource;
     private static int pipelineWidth;
     private static int pipelineHeight;
@@ -85,18 +95,29 @@ public final class CEShaderManager {
         Objects.requireNonNull(effect, "effect");
         CEShaderEffect previous = EFFECTS.put(effect.id(), effect);
         if (previous != null && previous != effect) {
-            previous.close();
+            CEDeferredParticleRenderType.discard(previous);
+            CEDeferredEntityRenderType.discard(previous);
+            closeEffect(previous);
         }
+        FAILED_EFFECTS.remove(effect);
     }
 
     public static boolean unregister(ResourceLocation id) {
         CEShaderEffect removedEffect = EFFECTS.remove(id);
         if (removedEffect != null) {
-            removedEffect.close();
+            CEDeferredParticleRenderType.discard(removedEffect);
+            CEDeferredEntityRenderType.discard(removedEffect);
+            closeEffect(removedEffect);
         }
         TextureTarget target = EFFECT_TARGETS.remove(id);
         if (target != null) {
-            target.destroyBuffers();
+            RenderState state = RenderState.capture();
+            try {
+                target.destroyBuffers();
+            } finally {
+                Minecraft.getInstance().getMainRenderTarget().bindWrite(false);
+                state.restore();
+            }
         }
         return removedEffect != null;
     }
@@ -118,19 +139,81 @@ public final class CEShaderManager {
         return CEClientConfig.ENABLE_SHADER_RENDERING.get();
     }
 
+    static boolean isAvailable(CEShaderEffect effect) {
+        return !FAILED_EFFECTS.contains(effect);
+    }
+
+    static boolean shouldCapture(CEShaderEffect effect) {
+        return isEnabled() || effect.rendersWhenDisabled();
+    }
+
     public static RenderTarget getFrameSource() {
-        Minecraft minecraft = Minecraft.getInstance();
-        return getInputTarget(minecraft.getMainRenderTarget());
+        return Minecraft.getInstance().getMainRenderTarget();
+    }
+
+    static void resetFrame() {
+        for (CEShaderEffect effect : new ArrayList<>(EFFECTS.values())) {
+            if (!isAvailable(effect)) continue;
+            try {
+                effect.resetFrame();
+            } catch (RuntimeException exception) {
+                failEffect(effect, "frame reset", exception);
+            }
+        }
+    }
+
+    public static void reload() {
+        CEDeferredParticleRenderType.clearPending();
+        CEDeferredEntityRenderType.clearPending();
+        RenderState state = RenderState.capture();
+        try {
+            // 一次重载允许故障效果重试；每个回调独立处理，不能阻止公共资源回收。
+            FAILED_EFFECTS.clear();
+            resetFrame();
+            for (CEShaderEffect effect : new ArrayList<>(EFFECTS.values())) {
+                try {
+                    effect.reload();
+                } catch (RuntimeException exception) {
+                    failEffect(effect, "reload", exception);
+                }
+            }
+        } finally {
+            try {
+                CEShaderBuffers.close();
+            } finally {
+                try {
+                    destroyTargets();
+                } finally {
+                    Minecraft.getInstance().getMainRenderTarget().bindWrite(false);
+                    state.restore();
+                    frameActive = false;
+                    particlePhase = false;
+                }
+            }
+        }
+    }
+
+    private static void failEffect(CEShaderEffect effect, String operation, RuntimeException exception) {
+        FAILED_EFFECTS.add(effect);
+        CEDeferredParticleRenderType.discard(effect);
+        CEDeferredEntityRenderType.discard(effect);
+        CombatEvolution.LOGGER.error("Shader effect {} {} failed; disabled until reload", effect.id(), operation, exception);
+    }
+
+    private static void closeEffect(CEShaderEffect effect) {
+        try {
+            effect.close();
+        } catch (RuntimeException exception) {
+            CombatEvolution.LOGGER.error("Shader effect {} close failed", effect.id(), exception);
+        } finally {
+            FAILED_EFFECTS.remove(effect);
+        }
     }
 
     public static void render(int tick, float partialTick) {
-        if (!isEnabled()) {
-            frameActive = false;
-            particlePhase = false;
-            return;
-        }
         List<CEShaderEffect> effects = new ArrayList<>(EFFECTS.values());
-        effects.removeIf(effect -> !isActive(effect));
+        effects.removeIf(effect -> !isAvailable(effect)
+                || (!isEnabled() && !effect.rendersWhenDisabled()) || !isActive(effect));
         if (effects.isEmpty()) {
             frameActive = false;
             particlePhase = false;
@@ -139,7 +222,8 @@ public final class CEShaderManager {
 
         Minecraft minecraft = Minecraft.getInstance();
         RenderTarget mainTarget = minecraft.getMainRenderTarget();
-        RenderTarget inputTarget = getInputTarget(mainTarget);
+        // 此时 Fabulous 的透明分层已合成到主目标，不能用单独的粒子层覆盖整个场景。
+        RenderTarget inputTarget = mainTarget;
         effects.sort(Comparator
                 .comparingInt(CEShaderEffect::priority)
                 .thenComparing(effect -> effect.id().toString()));
@@ -147,14 +231,10 @@ public final class CEShaderManager {
         int width = mainTarget.width;
         int height = mainTarget.height;
         RenderState frameState = RenderState.capture();
-        if (!ensureTargets(width, height, effects)) {
-            frameState.restore();
-            return;
-        }
-
         try {
-            GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
-            GL11C.glColorMask(true, true, true, true);
+            if (!ensureTargets(width, height, effects)) return;
+            GlStateManager._disableScissorTest();
+            RenderSystem.colorMask(true, true, true, true);
             copyFramebuffer(
                     inputTarget.frameBufferId,
                     GL30C.GL_COLOR_ATTACHMENT0,
@@ -183,12 +263,12 @@ public final class CEShaderManager {
                 RenderState state = RenderState.capture();
                 try {
                     registered.render(new CEShaderContext(tick, partialTick, source, target));
+                    source = target;
                 } catch (RuntimeException exception) {
                     CombatEvolution.LOGGER.error("Shader effect {} failed", registered.id(), exception);
                 } finally {
                     state.restore();
                 }
-                source = target;
             }
 
             copyFramebuffer(
@@ -202,8 +282,8 @@ public final class CEShaderManager {
                     mainTarget.height
             );
         } finally {
-            frameState.restore();
             mainTarget.bindWrite(false);
+            frameState.restore();
             frameActive = false;
             particlePhase = false;
         }
@@ -216,14 +296,6 @@ public final class CEShaderManager {
             CombatEvolution.LOGGER.error("Shader effect {} activity check failed", effect.id(), exception);
             return false;
         }
-    }
-
-    private static RenderTarget getInputTarget(RenderTarget mainTarget) {
-        if (Minecraft.getInstance().levelRenderer instanceof LevelRendererAccessor accessor
-                && accessor.combatEvolution$getTransparencyChain() != null) {
-            return Minecraft.getInstance().levelRenderer.getParticlesTarget();
-        }
-        return mainTarget;
     }
 
     private static boolean ensureTargets(int width, int height, List<CEShaderEffect> effects) {
@@ -277,10 +349,7 @@ public final class CEShaderManager {
                                 int destinationFramebuffer, int destinationDrawBuffer,
                                 int sourceWidth, int sourceHeight,
                                 int destinationWidth, int destinationHeight) {
-        int previousReadFramebuffer = GL30C.glGetInteger(GL30C.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDrawFramebuffer = GL30C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11C.glGetInteger(GL11C.GL_READ_BUFFER);
-        int previousDrawBuffer = GL11C.glGetInteger(GL11C.GL_DRAW_BUFFER);
+        CEFramebufferState previousFramebuffer = CEFramebufferState.capture();
         boolean previousScissor = GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST);
         int[] previousScissorBox = new int[4];
         GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, previousScissorBox);
@@ -292,8 +361,8 @@ public final class CEShaderManager {
         }
 
         try {
-            GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
-            GL11C.glColorMask(true, true, true, true);
+            GlStateManager._disableScissorTest();
+            RenderSystem.colorMask(true, true, true, true);
             GlStateManager._glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, sourceFramebuffer);
             GL11C.glReadBuffer(sourceReadBuffer);
             GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, destinationFramebuffer);
@@ -305,17 +374,14 @@ public final class CEShaderManager {
                     GL11C.GL_NEAREST
             );
         } finally {
-            GlStateManager._glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
-            GL11C.glReadBuffer(previousReadBuffer);
-            GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
-            GL11C.glDrawBuffer(previousDrawBuffer);
-            GL11C.glColorMask(previousColorMask[0], previousColorMask[1], previousColorMask[2], previousColorMask[3]);
+            previousFramebuffer.restore();
+            RenderSystem.colorMask(previousColorMask[0], previousColorMask[1], previousColorMask[2], previousColorMask[3]);
             if (previousScissor) {
-                GL11C.glEnable(GL11C.GL_SCISSOR_TEST);
+                GlStateManager._enableScissorTest();
             } else {
-                GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
+                GlStateManager._disableScissorTest();
             }
-            GL11C.glScissor(previousScissorBox[0], previousScissorBox[1], previousScissorBox[2], previousScissorBox[3]);
+            GlStateManager._scissorBox(previousScissorBox[0], previousScissorBox[1], previousScissorBox[2], previousScissorBox[3]);
         }
     }
 
@@ -334,14 +400,12 @@ public final class CEShaderManager {
         );
     }
 
-    private static final class RenderState {
-        private final int readFramebuffer;
-        private final int drawFramebuffer;
-        private final int readBuffer;
-        private final int drawBuffer;
+    static final class RenderState {
+        private final CEFramebufferState framebuffer;
         private final int[] viewport = new int[4];
         private final int activeTexture;
         private final int[] shaderTextures = new int[RESTORED_TEXTURE_SLOTS];
+        private final int[] boundTextures = new int[RESTORED_TEXTURE_SLOTS];
         private final int currentProgram;
         private final ShaderInstance currentShader;
         private final int vertexArray;
@@ -357,6 +421,10 @@ public final class CEShaderManager {
         private final int blendEquationRgb;
         private final int blendEquationAlpha;
         private final float[] blendColor = new float[4];
+        private final boolean indexedBlend = GL.getCapabilities().OpenGL40 || GL.getCapabilities().GL_ARB_draw_buffers_blend;
+        private final int[][] attachmentBlend;
+        private final boolean[][] attachmentColorMask;
+        private final int[] backStencil = new int[7];
         private final boolean cull;
         private final boolean stencil;
         private final boolean depthMask;
@@ -378,17 +446,23 @@ public final class CEShaderManager {
         private final boolean logicOp;
         private final int logicOpMode;
         private final float[] depthRange = new float[2];
+        private final float[] clearColor = new float[4];
+        private final Matrix4f projection = new Matrix4f(RenderSystem.getProjectionMatrix());
+        private final Matrix4f modelView = new Matrix4f(RenderSystem.getModelViewMatrix());
+        private final Matrix4f modelViewPose = new Matrix4f(RenderSystem.getModelViewStack().last().pose());
+        private final Matrix3f modelViewNormal = new Matrix3f(RenderSystem.getModelViewStack().last().normal());
+        private final Matrix4f textureMatrix = new Matrix4f(RenderSystem.getTextureMatrix());
+        private final VertexSorting sorting = RenderSystem.getVertexSorting();
 
         private RenderState() {
-            readFramebuffer = GL30C.glGetInteger(GL30C.GL_READ_FRAMEBUFFER_BINDING);
-            drawFramebuffer = GL30C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
-            readBuffer = GL11C.glGetInteger(GL11C.GL_READ_BUFFER);
-            drawBuffer = GL11C.glGetInteger(GL11C.GL_DRAW_BUFFER);
+            framebuffer = CEFramebufferState.capture();
+            GL11C.glGetFloatv(GL11C.GL_COLOR_CLEAR_VALUE, clearColor);
             GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, viewport);
 
             activeTexture = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
             for (int unit = 0; unit < shaderTextures.length; unit++) {
-                shaderTextures[unit] = getTextureBinding(GL13C.GL_TEXTURE0 + unit);
+                shaderTextures[unit] = RenderSystem.getShaderTexture(unit);
+                boundTextures[unit] = getTextureBinding(GL13C.GL_TEXTURE0 + unit);
             }
             GL13C.glActiveTexture(activeTexture);
 
@@ -419,6 +493,23 @@ public final class CEShaderManager {
             for (int index = 0; index < colorMask.length; index++) {
                 colorMask[index] = colorMaskBuffer.get(index) != 0;
             }
+            int attachments = GL11C.glGetInteger(GL20C.GL_MAX_DRAW_BUFFERS);
+            attachmentBlend = new int[attachments][];
+            attachmentColorMask = new boolean[attachments][4];
+            for (int index = 0; index < attachments; index++) {
+                attachmentBlend[index] = new int[] {
+                        GL30C.glIsEnabledi(GL11C.GL_BLEND, index) ? 1 : 0,
+                        indexedBlend ? GL30C.glGetIntegeri(GL14C.GL_BLEND_SRC_RGB, index) : blendSrcRgb,
+                        indexedBlend ? GL30C.glGetIntegeri(GL14C.GL_BLEND_DST_RGB, index) : blendDstRgb,
+                        indexedBlend ? GL30C.glGetIntegeri(GL14C.GL_BLEND_SRC_ALPHA, index) : blendSrcAlpha,
+                        indexedBlend ? GL30C.glGetIntegeri(GL14C.GL_BLEND_DST_ALPHA, index) : blendDstAlpha,
+                        indexedBlend ? GL30C.glGetIntegeri(GL20C.GL_BLEND_EQUATION_RGB, index) : blendEquationRgb,
+                        indexedBlend ? GL30C.glGetIntegeri(GL20C.GL_BLEND_EQUATION_ALPHA, index) : blendEquationAlpha
+                };
+                colorMaskBuffer.clear();
+                GL30C.glGetBooleani_v(GL11C.GL_COLOR_WRITEMASK, index, colorMaskBuffer);
+                for (int channel = 0; channel < 4; channel++) attachmentColorMask[index][channel] = colorMaskBuffer.get(channel) != 0;
+            }
             scissor = GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST);
             GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, scissorBox);
             polygonOffsetFill = GL11C.glIsEnabled(GL11C.GL_POLYGON_OFFSET_FILL);
@@ -431,6 +522,11 @@ public final class CEShaderManager {
             stencilFail = GL11C.glGetInteger(GL11C.GL_STENCIL_FAIL);
             stencilDepthFail = GL11C.glGetInteger(GL11C.GL_STENCIL_PASS_DEPTH_FAIL);
             stencilDepthPass = GL11C.glGetInteger(GL11C.GL_STENCIL_PASS_DEPTH_PASS);
+            int[] backNames = {GL20C.GL_STENCIL_BACK_FUNC, GL20C.GL_STENCIL_BACK_REF,
+                    GL20C.GL_STENCIL_BACK_VALUE_MASK, GL20C.GL_STENCIL_BACK_WRITEMASK,
+                    GL20C.GL_STENCIL_BACK_FAIL, GL20C.GL_STENCIL_BACK_PASS_DEPTH_FAIL,
+                    GL20C.GL_STENCIL_BACK_PASS_DEPTH_PASS};
+            for (int index = 0; index < backNames.length; index++) backStencil[index] = GL11C.glGetInteger(backNames[index]);
             shaderColor = RenderSystem.getShaderColor().clone();
             lineWidth = RenderSystem.getShaderLineWidth();
             logicOp = GL11C.glIsEnabled(GL11C.GL_COLOR_LOGIC_OP);
@@ -442,52 +538,76 @@ public final class CEShaderManager {
             }
         }
 
-        private static RenderState capture() {
+        static RenderState capture() {
             return new RenderState();
         }
 
-        private void restore() {
-            GlStateManager._glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, readFramebuffer);
-            GL11C.glReadBuffer(readBuffer);
-            GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
-            GL11C.glDrawBuffer(drawBuffer);
+        void restore() {
+            framebuffer.restore();
             RenderSystem.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            RenderSystem.clearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
+            RenderSystem.setProjectionMatrix(new Matrix4f(projection), sorting);
+            RenderSystem.getModelViewStack().last().pose().set(modelViewPose);
+            RenderSystem.getModelViewStack().last().normal().set(modelViewNormal);
+            RenderSystem.applyModelViewMatrix();
+            RenderSystem.getModelViewMatrix().set(modelView);
+            RenderSystem.setTextureMatrix(new Matrix4f(textureMatrix));
 
             for (int unit = 0; unit < shaderTextures.length; unit++) {
+                RenderSystem.activeTexture(GL13C.GL_TEXTURE0 + unit);
+                RenderSystem.bindTexture(boundTextures[unit]);
                 RenderSystem.setShaderTexture(unit, shaderTextures[unit]);
             }
             RenderSystem.activeTexture(activeTexture);
 
-            if (currentShader != null) {
-                RenderSystem.setShader(() -> currentShader);
-            } else {
-                GL20C.glUseProgram(currentProgram);
-            }
+            RenderSystem.setShader(() -> currentShader);
+            GlStateManager._glUseProgram(currentProgram);
             setEnabled(GL11C.GL_DEPTH_TEST, depthTest);
-            GL11C.glDepthFunc(depthFunc);
+            RenderSystem.depthFunc(depthFunc);
             setEnabled(GL11C.GL_BLEND, blend);
-            GL14C.glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
+            RenderSystem.blendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
             GL20C.glBlendEquationSeparate(blendEquationRgb, blendEquationAlpha);
             GL14C.glBlendColor(blendColor[0], blendColor[1], blendColor[2], blendColor[3]);
+            // 原版效果额外缓存混合模式；恢复底层状态后必须让下一次效果重新应用。
+            BlendModeAccessor.combatEvolution$setLastApplied(null);
             setEnabled(GL11C.GL_CULL_FACE, cull);
             setEnabled(GL11C.GL_STENCIL_TEST, stencil);
             RenderSystem.depthMask(depthMask);
-            GL11C.glColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
+            RenderSystem.colorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
+            // 先同步游戏的全局缓存，再还原光影各颜色附件独立的状态。
+            for (int index = 0; index < attachmentBlend.length; index++) {
+                int[] saved = attachmentBlend[index];
+                if (saved[0] != 0) GL30C.glEnablei(GL11C.GL_BLEND, index);
+                else GL30C.glDisablei(GL11C.GL_BLEND, index);
+                if (indexedBlend) {
+                    if (GL.getCapabilities().OpenGL40) {
+                        GL40C.glBlendFuncSeparatei(index, saved[1], saved[2], saved[3], saved[4]);
+                        GL40C.glBlendEquationSeparatei(index, saved[5], saved[6]);
+                    } else {
+                        ARBDrawBuffersBlend.glBlendFuncSeparateiARB(index, saved[1], saved[2], saved[3], saved[4]);
+                        ARBDrawBuffersBlend.glBlendEquationSeparateiARB(index, saved[5], saved[6]);
+                    }
+                }
+                boolean[] mask = attachmentColorMask[index];
+                GL30C.glColorMaski(index, mask[0], mask[1], mask[2], mask[3]);
+            }
             setEnabled(GL11C.GL_SCISSOR_TEST, scissor);
-            GL11C.glScissor(scissorBox[0], scissorBox[1], scissorBox[2], scissorBox[3]);
+            GlStateManager._scissorBox(scissorBox[0], scissorBox[1], scissorBox[2], scissorBox[3]);
             setEnabled(GL11C.GL_POLYGON_OFFSET_FILL, polygonOffsetFill);
-            GL11C.glPolygonOffset(polygonOffsetFactor, polygonOffsetUnits);
-            GL11C.glStencilFunc(stencilFunc, stencilRef, stencilValueMask);
-            GL11C.glStencilMask(stencilWriteMask);
-            GL11C.glStencilOp(stencilFail, stencilDepthFail, stencilDepthPass);
+            RenderSystem.polygonOffset(polygonOffsetFactor, polygonOffsetUnits);
+            GlStateManager._stencilFunc(stencilFunc, stencilRef, stencilValueMask);
+            GlStateManager._stencilMask(stencilWriteMask);
+            GlStateManager._stencilOp(stencilFail, stencilDepthFail, stencilDepthPass);
+            GL20C.glStencilFuncSeparate(GL11C.GL_FRONT, stencilFunc, stencilRef, stencilValueMask);
+            GL20C.glStencilMaskSeparate(GL11C.GL_FRONT, stencilWriteMask);
+            GL20C.glStencilOpSeparate(GL11C.GL_FRONT, stencilFail, stencilDepthFail, stencilDepthPass);
+            GL20C.glStencilFuncSeparate(GL11C.GL_BACK, backStencil[0], backStencil[1], backStencil[2]);
+            GL20C.glStencilMaskSeparate(GL11C.GL_BACK, backStencil[3]);
+            GL20C.glStencilOpSeparate(GL11C.GL_BACK, backStencil[4], backStencil[5], backStencil[6]);
             RenderSystem.setShaderColor(shaderColor[0], shaderColor[1], shaderColor[2], shaderColor[3]);
             RenderSystem.lineWidth(lineWidth);
-            if (logicOp) {
-                GL11C.glEnable(GL11C.GL_COLOR_LOGIC_OP);
-            } else {
-                GL11C.glDisable(GL11C.GL_COLOR_LOGIC_OP);
-            }
-            GL11C.glLogicOp(logicOpMode);
+            setEnabled(GL11C.GL_COLOR_LOGIC_OP, logicOp);
+            GlStateManager._logicOp(logicOpMode);
             GL11C.glDepthRange(depthRange[0], depthRange[1]);
             GL30C.glBindVertexArray(vertexArray);
             GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, arrayBuffer);
@@ -503,10 +623,15 @@ public final class CEShaderManager {
         }
 
         private static void setEnabled(int capability, boolean enabled) {
-            if (enabled) {
-                GL11C.glEnable(capability);
-            } else {
-                GL11C.glDisable(capability);
+            // 同步更新游戏状态缓存，避免后续模型误判状态已经切换。
+            switch (capability) {
+                case GL11C.GL_DEPTH_TEST -> { if (enabled) RenderSystem.enableDepthTest(); else RenderSystem.disableDepthTest(); }
+                case GL11C.GL_BLEND -> { if (enabled) RenderSystem.enableBlend(); else RenderSystem.disableBlend(); }
+                case GL11C.GL_CULL_FACE -> { if (enabled) RenderSystem.enableCull(); else RenderSystem.disableCull(); }
+                case GL11C.GL_SCISSOR_TEST -> { if (enabled) GlStateManager._enableScissorTest(); else GlStateManager._disableScissorTest(); }
+                case GL11C.GL_POLYGON_OFFSET_FILL -> { if (enabled) RenderSystem.enablePolygonOffset(); else RenderSystem.disablePolygonOffset(); }
+                case GL11C.GL_COLOR_LOGIC_OP -> { if (enabled) RenderSystem.enableColorLogicOp(); else RenderSystem.disableColorLogicOp(); }
+                default -> { if (enabled) GL11C.glEnable(capability); else GL11C.glDisable(capability); }
             }
         }
     }

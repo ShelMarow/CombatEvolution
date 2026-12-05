@@ -37,6 +37,7 @@ public class CombatEvolutionConfigScreen extends Screen {
     private PaintedButton assassinationButton;
     private PaintedButton musicButton;
     private PaintedButton shaderRenderingButton;
+    private PaintedButton screenShakeButton;
     private PaintedButton executionIconButton;
     private PaintedButton assassinationIconButton;
     private PaintedButton textDisplayButton;
@@ -47,18 +48,21 @@ public class CombatEvolutionConfigScreen extends Screen {
     private PaintedButton datapackEditorButton;
     private EditBox playerDamageInput;
     private EditBox massacreInput;
+    private EditBox screenShakeStrengthInput;
     private HUDAlignment selectedAlignment;
     private Component validationError = Component.empty();
     private boolean configLoaded;
     private String draftHudType;
     private String draftPlayerDamage;
     private String draftMassacre;
+    private String draftScreenShakeStrength;
     private String draftBlacklist;
 
     private boolean showExecution;
     private boolean showAssassination;
     private boolean showPlayMusic;
     private boolean enableShaderRendering;
+    private boolean enableScreenShake;
     private boolean showIconDisplay;
     private boolean showAssassinationIconDisplay;
     private boolean showTextDisplay;
@@ -107,6 +111,8 @@ public class CombatEvolutionConfigScreen extends Screen {
             showAssassination = CECommonConfig.ENABLED_ASSASSINATION.get();
             showPlayMusic = CEClientConfig.PLAY_CE_MUSIC.get();
             enableShaderRendering = CEClientConfig.ENABLE_SHADER_RENDERING.get();
+            enableScreenShake = CEClientConfig.ENABLE_SCREEN_SHAKE.get();
+            draftScreenShakeStrength = CEClientConfig.SCREEN_SHAKE_STRENGTH.get().toString();
             showIconDisplay = CEClientConfig.ICON_DISPLAY.get();
             showAssassinationIconDisplay = CEClientConfig.ASSASSINATION_ICON_DISPLAY.get();
             showTextDisplay = CEClientConfig.SHOW_TEXT_DISPLAY.get();
@@ -152,6 +158,12 @@ public class CombatEvolutionConfigScreen extends Screen {
             enableShaderRendering = value;
             shaderRenderingButton.setValue(value);
         }, stacked, labelWidth);
+        screenShakeButton = addToggle("config.combat_evolution.enable_screen_shake", enableScreenShake, value -> {
+            enableScreenShake = value;
+            screenShakeButton.setValue(value);
+        }, stacked, labelWidth);
+        screenShakeStrengthInput = addTextField("config.combat_evolution.screen_shake_strength",
+                draftScreenShakeStrength, 110, stacked);
 
         addSection("config.combat_evolution.hud_display");
         executionIconButton = addToggle("config.combat_evolution.icon_display", showIconDisplay, value -> {
@@ -291,6 +303,11 @@ public class CombatEvolutionConfigScreen extends Screen {
             validationError = Component.translatable("config.combat_evolution.invalid_number");
             return;
         }
+        Double screenShakeStrength = parseDouble(screenShakeStrengthInput);
+        if (screenShakeStrength == null || screenShakeStrength > 2.0D) {
+            validationError = Component.translatable("config.combat_evolution.invalid_screen_shake_strength");
+            return;
+        }
 
         String selected = draftHudType;
         String defaultValue = "combat_evolution:default";
@@ -315,6 +332,8 @@ public class CombatEvolutionConfigScreen extends Screen {
         CECommonConfig.COMMON_SPEC.save();
         CEClientConfig.PLAY_CE_MUSIC.set(showPlayMusic);
         CEClientConfig.ENABLE_SHADER_RENDERING.set(enableShaderRendering);
+        CEClientConfig.ENABLE_SCREEN_SHAKE.set(enableScreenShake);
+        CEClientConfig.SCREEN_SHAKE_STRENGTH.set(screenShakeStrength);
         CEClientConfig.HUD_TYPE.set(valueToSave);
         CEClientConfig.ICON_DISPLAY.set(showIconDisplay);
         CEClientConfig.ASSASSINATION_ICON_DISPLAY.set(showAssassinationIconDisplay);
@@ -327,6 +346,7 @@ public class CombatEvolutionConfigScreen extends Screen {
     private void captureDraftInputs() {
         if (playerDamageInput != null) draftPlayerDamage = playerDamageInput.getValue();
         if (massacreInput != null) draftMassacre = massacreInput.getValue();
+        if (screenShakeStrengthInput != null) draftScreenShakeStrength = screenShakeStrengthInput.getValue();
     }
 
     private void openHudPosition() {

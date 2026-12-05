@@ -26,12 +26,24 @@ public abstract class CEShaderEffect {
         return true;
     }
 
+    /** 是否需要在关闭特效时保留基础几何的捕获与合成。 */
+    public boolean rendersWhenDisabled() {
+        return false;
+    }
+
     public abstract void render(CEShaderContext context);
 
     public void beginParticleCapture() {
     }
 
     public void endParticleCapture() {
+    }
+
+    public void resetFrame() {
+    }
+
+    public void reload() {
+        resetFrame();
     }
 
     public void close() {

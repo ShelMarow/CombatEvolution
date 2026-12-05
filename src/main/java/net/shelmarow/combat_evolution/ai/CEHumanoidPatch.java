@@ -76,7 +76,10 @@ public abstract class CEHumanoidPatch<T extends Mob> extends MobPatch<T> {
     protected int recoverTime = 60;
     protected int recoverTickCount = 0;
 
+    // Patch 的基础防御消耗系数，行为倍率不修改此值。
     protected float guardHitCost = 1F;
+    // 当前行为的独立倍率，未配置时不改变基础消耗。
+    protected float behaviorGuardCost = 1F;
 
     protected int lastActionTime = 0;
     protected int staminaRegenDelay = 60;
@@ -214,9 +217,11 @@ public abstract class CEHumanoidPatch<T extends Mob> extends MobPatch<T> {
         this.original.goalSelector.getAvailableGoals().stream().filter(g -> g.getGoal() instanceof CEAnimationAttackGoal<?>).forEach(g->{
             CEAnimationAttackGoal<?> goal = (CEAnimationAttackGoal<?>) g.getGoal();
             AssetAccessor<? extends DynamicAnimation> animation = Objects.requireNonNull(getAnimator().getPlayerFor(null)).getAnimation();
-            for(StunType stunType : StunType.values()){
-                if(stunType != StunType.NONE && getHitAnimation(stunType) == animation){
-                    goal.interruptByStun(stunType);
+            if(animation != null && animation != Animations.EMPTY_ANIMATION){
+                for(StunType stunType : StunType.values()){
+                    if(stunType != StunType.NONE && getHitAnimation(stunType) == animation){
+                        goal.interruptByStun(stunType);
+                    }
                 }
             }
         });
@@ -343,8 +348,19 @@ public abstract class CEHumanoidPatch<T extends Mob> extends MobPatch<T> {
         }
     }
 
+    /** 最终防御消耗倍率，子类覆写后由子类自行决定计算方式。 */
     public float getGuardHitImpactPercent(DamageSource damageSource){
-        return getGuardHitCost();
+        return getGuardHitCost() * getBehaviorGuardCost();
+    }
+
+    public float getBehaviorGuardCost() {
+        CECombatBehaviors.Behavior<?> current = BehaviorUtils.getCurrentBehavior(this);
+        // 行为结束或被清除后，不再使用上一次防御遗留的倍率。
+        return current != null && !current.isFinished() ? behaviorGuardCost : 1F;
+    }
+
+    public void setBehaviorGuardCost(float behaviorGuardCost) {
+        this.behaviorGuardCost = behaviorGuardCost;
     }
 
 
@@ -725,6 +741,13 @@ public abstract class CEHumanoidPatch<T extends Mob> extends MobPatch<T> {
             CECombatBehaviors<?> combatBehaviors = BehaviorUtils.getCECombatBehaviors(this);
             if(combatBehaviors != null){
                 combatBehaviors.executeGlobeStunEvent(this, stunType);
+
+                CEAnimationAttackGoal<?> goal = BehaviorUtils.getCEAnimationAttackGoal(this.original);
+                if(goal != null){
+                    if(stunType != StunType.NONE){
+                        goal.interruptByStun(stunType);
+                    }
+                }
             }
         }
         return applied;

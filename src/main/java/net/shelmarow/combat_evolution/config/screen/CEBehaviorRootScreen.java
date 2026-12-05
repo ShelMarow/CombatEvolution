@@ -20,7 +20,7 @@ final class CEBehaviorRootScreen extends CEBehaviorTreeScreen {
     }
 
     JsonObject root() { return root; }
-    JsonObject document() { return document; }
+    JsonObject group() { return CEBehaviorGroupData.groupForRoot(document, root); }
 
     @Override
     protected JsonObject treeRoot() { return root; }

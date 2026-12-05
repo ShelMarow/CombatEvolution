@@ -33,6 +33,7 @@ final class CEDatapackJsonPreviewScreen extends Screen {
         panelLeft = (width - panelWidth) / 2;
         panelTop = Math.min(8, Math.max(0, height / 12));
         panelBottom = Math.max(panelTop + 1, height - 8);
+        addRenderableWidget(CEDatapackHelp.toggle(panelLeft, panelTop, panelWidth));
         viewportTop = panelTop + 34;
         viewportBottom = Math.max(viewportTop, panelBottom - 38);
         lines.clear();
@@ -98,7 +99,7 @@ final class CEDatapackJsonPreviewScreen extends Screen {
         graphics.fill(panelLeft, panelBottom - 1, panelLeft + panelWidth, panelBottom, 0xFF3A4656);
         graphics.fill(panelLeft, panelTop, panelLeft + 1, panelBottom, 0xFF3A4656);
         graphics.fill(panelLeft + panelWidth - 1, panelTop, panelLeft + panelWidth, panelBottom, 0xFF3A4656);
-        graphics.drawCenteredString(font, title, width / 2, panelTop + 10, 0xFFF1F5F9);
+        CEDatapackHelp.drawTitle(graphics, font, title, panelLeft, panelWidth, panelTop + 10);
         graphics.fill(panelLeft + 8, viewportTop, panelLeft + panelWidth - 8, viewportBottom, 0xA91D2632);
         graphics.enableScissor(panelLeft + 10, viewportTop, panelLeft + panelWidth - 16, viewportBottom);
         int end = Math.min(lines.size(), scroll + visibleLines() + 1);
@@ -113,5 +114,6 @@ final class CEDatapackJsonPreviewScreen extends Screen {
                 lines.size(), visibleLines(), scroll);
         graphics.fill(panelLeft + 10, panelBottom - 36, panelLeft + panelWidth - 10, panelBottom - 35, 0xFF46576B);
         super.render(graphics, mouseX, mouseY, partialTick);
+        CEDatapackHelp.render(this, graphics, font, mouseX, mouseY);
     }
 }

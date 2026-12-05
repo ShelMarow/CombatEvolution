@@ -3,7 +3,13 @@ package net.shelmarow.combat_evolution.gameassets;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.shelmarow.combat_evolution.CombatEvolution;
+import net.shelmarow.combat_evolution.api.camera.CEScreenShake;
+import net.shelmarow.combat_evolution.api.camera.ScreenShakeEffect;
+import net.shelmarow.combat_evolution.api.camera.ScreenShakeMode;
+import net.shelmarow.combat_evolution.api.camera.CECamera;
 import net.shelmarow.combat_evolution.client.fov.CEFovManager;
 import net.shelmarow.combat_evolution.client.shader.effects.ExecutionShaderEffect;
 import net.shelmarow.combat_evolution.gameassets.animation.ExecutionAttackAnimation;
@@ -20,9 +26,13 @@ import yesman.epicfight.gameasset.Armatures;
 import yesman.epicfight.particle.EpicFightParticles;
 import yesman.epicfight.world.damagesource.ExtraDamageInstance;
 
+import java.io.IOException;
+import java.util.List;
 import java.util.Set;
 
 public class ExecutionSkillAnimations {
+    private static final String EXECUTION_CAMERA = "combat_evolution:execution/default";
+
     public static AnimationManager.AnimationAccessor<ExecutionHitAnimation> EXECUTED_FULL;
     public static AnimationManager.AnimationAccessor<ExecutionHitAnimation> EXECUTED_FULL2;
     public static AnimationManager.AnimationAccessor<ExecutionHitAnimation> ASSASSINATION;
@@ -108,25 +118,41 @@ public class ExecutionSkillAnimations {
                         .addProperty(AnimationProperty.AttackPhaseProperty.EXTRA_DAMAGE, Set.of(TARGET_MAX_HEALTH.create(15, 0.08F)))
                         .addProperty(AnimationProperty.AttackPhaseProperty.PARTICLE, EpicFightParticles.BLADE_RUSH_SKILL))
                 .addProperty(AnimationProperty.StaticAnimationProperty.PLAY_SPEED_MODIFIER, CONSTANT_EXECUTION)
+                .addProperty(AnimationProperty.StaticAnimationProperty.ON_BEGIN_EVENTS, List.of(
+                        AnimationEvent.SimpleEvent.create((entitypatch, animation, params) -> {
+                            if (entitypatch.getOriginal() instanceof ServerPlayer player) {
+                                try {
+                                    CECamera.playMotion(player, EXECUTION_CAMERA);
+                                } catch (IOException | IllegalArgumentException error) {
+                                    CombatEvolution.LOGGER.warn("Could not load execution camera {}", EXECUTION_CAMERA, error);
+                                }
+                            }
+                        }, AnimationEvent.Side.SERVER)))
                 .addEvents(
                         AnimationEvent.InTimeEvent.create(0.76F, (entitypatch, animation, params) -> {
                             entitypatch.playSound(CESounds.EXECUTION_1.get(), 0.65F,0,0);
+                            if(entitypatch.getOriginal() instanceof ServerPlayer serverPlayer){
+                                CEScreenShake.shake(serverPlayer, ScreenShakeEffect.of(ScreenShakeMode.IMPACT, 1.5F, 20));
+                            }
                         }, AnimationEvent.Side.SERVER),
                         AnimationEvent.InTimeEvent.create(3.16F, (entitypatch, animation, params) -> {
                             entitypatch.playSound(CESounds.EXECUTION_2.get(), 0.65F,0,0);
+                            if(entitypatch.getOriginal() instanceof ServerPlayer serverPlayer){
+                                CEScreenShake.shake(serverPlayer, ScreenShakeEffect.of(ScreenShakeMode.IMPACT, 3F, 20));
+                            }
                         }, AnimationEvent.Side.SERVER)
                 )
-                .addEvents(AnimationEvent.InTimeEvent.create(0.6F, (entitypatch, assetAccessor, animationParameters) -> {
-                    if(entitypatch.getOriginal() instanceof LocalPlayer player) {
-                        CEFovManager.setFovModifierTask(player,-0.55F, 60);
-                    }}, AnimationEvent.Side.CLIENT))
+                .addEvents(AnimationEvent.InTimeEvent.create(0.76F, (entitypatch, assetAccessor, animationParameters) -> {
+                    if (entitypatch.getOriginal() instanceof LocalPlayer player) {
+                        CEFovManager.setFovModifierTask(player, -0.55F, 10);
+                    }
+                }, AnimationEvent.Side.CLIENT))
                 .addEvents(AnimationEvent.InTimeEvent.create(0.86F, (entitypatch, assetAccessor, animationParameters) -> {
                     if(entitypatch.getOriginal() instanceof LocalPlayer player && player == Minecraft.getInstance().player) {
                         ExecutionShaderEffect.INSTANCE.trigger(4, 10);
                     }}, AnimationEvent.Side.CLIENT))
                 .addEvents(AnimationEvent.InTimeEvent.create(3.16F, (entitypatch, assetAccessor, animationParameters) -> {
                     if(entitypatch.getOriginal() instanceof LocalPlayer player && player == Minecraft.getInstance().player) {
-                        CEFovManager.resetFovModifier(player);
                         ExecutionShaderEffect.INSTANCE.trigger(10, 10);
                     }}, AnimationEvent.Side.CLIENT));
     }

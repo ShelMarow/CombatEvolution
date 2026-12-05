@@ -31,7 +31,6 @@ import yesman.epicfight.gameasset.Armatures;
 import yesman.epicfight.world.capabilities.entitypatch.Factions;
 import yesman.epicfight.world.capabilities.item.CapabilityItem;
 import yesman.epicfight.world.capabilities.item.Style;
-import yesman.epicfight.world.capabilities.item.WeaponCategory;
 import yesman.epicfight.world.damagesource.StunType;
 
 import java.io.IOException;
@@ -86,13 +85,6 @@ public class CEDatapackEditorScreen extends Screen {
     private boolean draggingScrollbar;
     private int scrollbarDragOffset;
     private int halfWidth;
-    private String tooltipKey;
-    private Component tooltipTitle;
-    private Component tooltipText;
-    private double tooltipX, tooltipY, tooltipTargetX, tooltipTargetY;
-    private float tooltipAlpha;
-    private long tooltipLastUpdate;
-    private boolean tooltipPositionInitialized;
     private CEDatapackButton entityButton;
 
     public CEDatapackEditorScreen(Screen parent) {
@@ -123,6 +115,7 @@ public class CEDatapackEditorScreen extends Screen {
         int entityWidth = Math.max(1, innerWidth - (stackedHeader ? 0 : sliderWidth + 6));
         entityButton = button(entityLabel(), panelLeft + inset, entityY, entityWidth, 20, true, this::openEntitySelector);
         fixedButtons.clear();
+        addFixedButton(CEDatapackHelp.toggle(panelLeft, panelTop, panelWidth));
         addFixedButton(entityButton);
         CEDatapackGuiScaleSlider guiScaleSlider = new CEDatapackGuiScaleSlider(
                 panelLeft + inset + (stackedHeader ? 0 : entityWidth + 6),
@@ -211,6 +204,7 @@ public class CEDatapackEditorScreen extends Screen {
     }
 
     private void openJsonPreview() {
+        CEDatapackEditorData.normalizeIntegerLists(document);
         String json = new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(document);
         if (minecraft != null) minecraft.setScreen(new CEDatapackJsonPreviewScreen(this, json));
     }
@@ -221,8 +215,11 @@ public class CEDatapackEditorScreen extends Screen {
                 panelLeft + 10, y, panelWidth - 28, 20, false, () -> toggleSection(key));
         header.setPrimary(false);
         header.setSectionHeader(true);
-        header.setCustomTooltip(Component.translatable("config.combat_evolution.datapack_section_tooltip." +
-                (isCollapsed(key) ? "expand" : "collapse")));
+        Component help = CEDatapackHelp.label(title);
+        Component foldHint = Component.translatable("config.combat_evolution.datapack_section_tooltip." +
+                (isCollapsed(key) ? "expand" : "collapse"));
+        CEDatapackHelp.attach(header, CEDatapackHelp.withTitle(title,
+                help == null ? foldHint : help.copy().append("\n").append(foldHint)));
         controls.add(new Control(header, y, 20, title, panelLeft + 12, panelWidth - 34, key));
         addRenderableWidget(header);
         return y + 22;
@@ -233,107 +230,32 @@ public class CEDatapackEditorScreen extends Screen {
     }
 
     private int addBehaviorRootFields(int y, int inset, int innerWidth) {
-        y += 4;
+        y += 8;
         int x = panelLeft + inset;
+        List<CEBehaviorGroupData.Entry> groups = CEBehaviorGroupData.entries(document, "combatBehaviors");
+        int roots = groups.stream().mapToInt(entry -> CEBehaviorGroupData.entries(entry.value(), "behaviorRoots").size()).sum();
+        int events = groups.stream().mapToInt(entry -> CEDatapackEditorData.stunEventCount(entry.value())).sum();
+        for (Component text : List.of(Component.translatable("config.combat_evolution.datapack_behavior_summary",
+                groups.size(), roots, events), Component.translatable("config.combat_evolution.datapack_behavior_manager_hint"))) {
+            for (var line : font.getSplitter().splitLines(text, Math.max(1, innerWidth - 4), net.minecraft.network.chat.Style.EMPTY)) {
+                controls.add(new Control(null, y, 12, Component.literal(line.getString()), x, innerWidth));
+                y += 12;
+            }
+            y += 5;
+        }
+        boolean stacked = innerWidth < 380;
+        int buttonWidth = stacked ? innerWidth : Math.max(1, (innerWidth - 8) / 2);
+        CEDatapackButton manage = button(Component.translatable("config.combat_evolution.datapack_manage_groups"),
+                x, y, buttonWidth, 22, true, () -> minecraft.setScreen(new CEBehaviorGroupsScreen(this, document)));
+        controls.add(new Control(manage, y, 22));
+        addRenderableWidget(manage);
+        int overviewY = y + (stacked ? 28 : 0);
         CEDatapackButton overview = button(Component.translatable("config.combat_evolution.datapack_all_behavior_roots"),
-                x, y, Math.min(innerWidth, 200), 22, false,
+                x + (stacked ? 0 : buttonWidth + 8), overviewY, buttonWidth, 22, false,
                 () -> minecraft.setScreen(new CEBehaviorRootsOverviewScreen(this, document)));
-        controls.add(new Control(overview, y, 22));
+        controls.add(new Control(overview, overviewY, 22));
         addRenderableWidget(overview);
-        y += 30;
-        JsonArray sets = document.has("combatBehaviors") && document.get("combatBehaviors").isJsonArray()
-                ? document.getAsJsonArray("combatBehaviors") : new JsonArray();
-        for (JsonElement element : sets) {
-            if (!element.isJsonObject()) continue;
-            JsonObject set = element.getAsJsonObject();
-            JsonArray roots = set.has("behaviorRoots") && set.get("behaviorRoots").isJsonArray()
-                    ? set.getAsJsonArray("behaviorRoots") : new JsonArray();
-            if (!set.has("behaviorRoots") || !set.get("behaviorRoots").isJsonArray()) set.add("behaviorRoots", roots);
-            JsonArray categories = weaponCategories(set);
-            String style = set.has("style") ? set.get("style").getAsString() : CapabilityItem.Styles.COMMON.toString();
-            int gap = 4;
-            int removeWidth = Math.min(28, innerWidth);
-            int selectWidth = Math.max(1, (innerWidth - removeWidth - gap * 2) / 2);
-            controls.add(new Control(null, y, 16,
-                    Component.translatable("config.combat_evolution.datapack_weapon_category"), x, selectWidth));
-            controls.add(new Control(null, y, 16,
-                    Component.translatable("config.combat_evolution.datapack_style"),
-                    x + selectWidth + gap, selectWidth));
-            y += 16;
-            CEDatapackButton categoryButton = button(weaponCategorySummary(categories), x, y, selectWidth, 22,
-                    false, () -> openWeaponCategoryPicker(categories));
-            CEDatapackButton styleButton = button(Component.literal(style), x + selectWidth + gap, y, selectWidth, 22, false,
-                    () -> minecraft.setScreen(new CEDatapackOptionSelectionScreen(this,
-                            Component.translatable("config.combat_evolution.datapack_style"),
-                            Style.ENUM_MANAGER.universalValues().stream().map(Object::toString).sorted().toList(),
-                            style, selected -> { set.addProperty("style", selected); minecraft.setScreen(this); })));
-            CEDatapackButton removeSet = button(Component.literal("x"), x + innerWidth - removeWidth, y,
-                    removeWidth, 22, false, () -> { sets.remove(set); minecraft.setScreen(this); });
-            for (CEDatapackButton control : List.of(categoryButton, styleButton, removeSet)) {
-                controls.add(new Control(control, y, 22)); addRenderableWidget(control);
-            }
-            y += 27;
-            for (int index = 0; index < roots.size(); index++) {
-                if (!roots.get(index).isJsonObject()) continue;
-                JsonObject root = roots.get(index).getAsJsonObject();
-                String name = root.has("rootName") ? root.get("rootName").getAsString() : "behavior_root_" + (index + 1);
-                int nameWidth = Math.max(1, innerWidth - removeWidth - 4);
-                CEDatapackButton edit = button(Component.literal(name), x, y, nameWidth, 22, false,
-                        () -> minecraft.setScreen(new CEBehaviorRootScreen(this, root, document)));
-                CEDatapackButton remove = button(Component.literal("x"), x + innerWidth - removeWidth, y,
-                        removeWidth, 22, false, () -> {
-                    roots.remove(root);
-                    if (minecraft != null) minecraft.setScreen(this);
-                });
-                controls.add(new Control(edit, y, 22));
-                controls.add(new Control(remove, y, 22));
-                addRenderableWidget(edit);
-                addRenderableWidget(remove);
-                y += 26;
-            }
-            CEDatapackButton addRoot = button(Component.translatable("config.combat_evolution.datapack_add_root"),
-                    x, y, Math.min(innerWidth, 180), 22, true, () -> addBehaviorRoot(set));
-            controls.add(new Control(addRoot, y, 22));
-            addRenderableWidget(addRoot);
-            y += 30;
-        }
-        CEDatapackButton addSet = button(Component.translatable("config.combat_evolution.datapack_add_behavior_set"),
-                x, y, Math.min(innerWidth, 180), 22, true, this::addBehaviorSet);
-        controls.add(new Control(addSet, y, 22));
-        addRenderableWidget(addSet);
-        y += 27;
-        return y;
-    }
-
-    private void addBehaviorSet() {
-        JsonObject set = new JsonObject();
-        JsonArray categories = new JsonArray();
-        String category = WeaponCategory.ENUM_MANAGER.universalValues().stream().map(Object::toString)
-                .sorted().findFirst().orElse("fist");
-        categories.add(category);
-        set.add("weaponCategories", categories);
-        set.addProperty("style", CapabilityItem.Styles.COMMON.toString());
-        set.add("behaviorRoots", new JsonArray());
-        if (!document.has("combatBehaviors") || !document.get("combatBehaviors").isJsonArray())
-            document.add("combatBehaviors", new JsonArray());
-        document.getAsJsonArray("combatBehaviors").add(set);
-        minecraft.setScreen(this);
-    }
-
-    private void addBehaviorRoot(JsonObject set) {
-        java.util.Set<String> names = new java.util.HashSet<>();
-        for (JsonElement element : set.getAsJsonArray("behaviorRoots")) {
-            if (element.isJsonObject() && element.getAsJsonObject().has("rootName")) {
-                names.add(element.getAsJsonObject().get("rootName").getAsString());
-            }
-        }
-        int number = 1;
-        while (names.contains("behavior_root_" + number)) number++;
-        JsonObject root = new JsonObject();
-        root.addProperty("rootName", "behavior_root_" + number);
-        root.add("firstBehaviors", new JsonArray());
-        set.getAsJsonArray("behaviorRoots").add(root);
-        minecraft.setScreen(new CEBehaviorRootScreen(this, root, document));
+        return overviewY + 30;
     }
 
     private JsonArray weaponCategories(JsonObject entry) {
@@ -393,6 +315,8 @@ public class CEDatapackEditorScreen extends Screen {
             });
             CEDatapackButton removeEntry = button(Component.literal("x"), x + innerWidth - removeWidth, y, removeWidth, 22,
                     false, () -> { entries.remove(entry); if (minecraft != null) minecraft.setScreen(this); });
+            CEDatapackHelp.attach(categoryButton, CEDatapackHelp.text("ui.datapack_weapon_category"));
+            CEDatapackHelp.attach(styleButton, CEDatapackHelp.text("ui.datapack_style"));
             controls.add(new Control(categoryButton, y, 22));
             controls.add(new Control(styleButton, y, 22));
             controls.add(new Control(removeEntry, y, 22));
@@ -425,6 +349,7 @@ public class CEDatapackEditorScreen extends Screen {
                     motions.remove(key);
                     animation.setMessage(Component.literal("-"));
                 });
+                CEDatapackHelp.attach(animation, CEDatapackHelp.text("ui.datapack_animation"));
                 controls.add(new Control(animation, y, 22));
                 controls.add(new Control(clear, y, 22));
                 addRenderableWidget(animation);
@@ -503,6 +428,8 @@ public class CEDatapackEditorScreen extends Screen {
             });
             CEDatapackButton removeEntry = button(Component.literal("x"), x + innerWidth - removeWidth, y, removeWidth, 22,
                     false, () -> { entries.remove(entry); if (minecraft != null) minecraft.setScreen(this); });
+            CEDatapackHelp.attach(categoryButton, CEDatapackHelp.text("ui.datapack_weapon_category"));
+            CEDatapackHelp.attach(styleButton, CEDatapackHelp.text("ui.datapack_style"));
             controls.add(new Control(categoryButton, y, 22));
             controls.add(new Control(styleButton, y, 22));
             controls.add(new Control(removeEntry, y, 22));
@@ -530,6 +457,7 @@ public class CEDatapackEditorScreen extends Screen {
                 }));
                 CEDatapackButton clear = button(Component.literal("x"), clearX, y, clearWidth, 22, false,
                         () -> { animations.remove(animationIndex); if (minecraft != null) minecraft.setScreen(this); });
+                CEDatapackHelp.attach(animation, CEDatapackHelp.text("ui.datapack_animation"));
                 controls.add(new Control(animation, y, 22));
                 controls.add(new Control(clear, y, 22));
                 addRenderableWidget(animation);
@@ -632,6 +560,8 @@ public class CEDatapackEditorScreen extends Screen {
             });
             CEDatapackButton remove = button(Component.literal("x"), removeX, y, removeWidth, 22, false,
                     () -> { attributes.remove(entry); if (minecraft != null) minecraft.setScreen(this); });
+            CEDatapackHelp.attach(select, CEDatapackHelp.text("field.attribute"));
+            CEDatapackHelp.attach(value, CEDatapackHelp.text("field.attributeValue"));
             controls.add(new Control(select, y, 22));
             controls.add(new Control(value, y, 22));
             controls.add(new Control(remove, y, 22));
@@ -700,6 +630,7 @@ public class CEDatapackEditorScreen extends Screen {
                 animations.addProperty(key, "");
                 select.setMessage(Component.literal("-"));
             });
+            CEDatapackHelp.attach(select, CEDatapackHelp.text("ui.datapack_advanced.stunAnimations"));
             controls.add(new Control(select, y, 22));
             controls.add(new Control(clear, y, 22));
             addRenderableWidget(select);
@@ -756,8 +687,14 @@ public class CEDatapackEditorScreen extends Screen {
     private int addFields(List<Field> fields, int y, boolean twoColumns, int inset, int innerWidth) {
         boolean columns = twoColumns && !compact;
         int countPerRow = columns ? 2 : 1;
-        int rowHeight = 44;
         for (int i = 0; i < fields.size(); i += countPerRow) {
+            int labelHeight = 20;
+            for (int column = 0; column < countPerRow && i + column < fields.size(); column++) {
+                int cellWidth = columns ? halfWidth : innerWidth;
+                labelHeight = Math.max(labelHeight,
+                        font.split(fieldLabel(fields.get(i + column).key), Math.max(1, cellWidth - 4)).size() * 10 + 8);
+            }
+            int rowHeight = labelHeight + 24;
             for (int column = 0; column < countPerRow && i + column < fields.size(); column++) {
                 Field field = fields.get(i + column);
                 int cellX = panelLeft + inset + (columns ? column * (halfWidth + 10) : 0);
@@ -765,18 +702,18 @@ public class CEDatapackEditorScreen extends Screen {
                 Component label = fieldLabel(field.key);
                 AbstractWidget widget;
                 if (field.key.equals("ceBossBar.bossBarType")) {
-                    CEDatapackButton select = button(Component.literal(readValue(field)), cellX, y + 20, cellWidth, 20, false, () -> {});
+                    CEDatapackButton select = button(Component.literal(readValue(field)), cellX, y + labelHeight, cellWidth, 20, false, () -> {});
                     select.setAction(() -> minecraft.setScreen(new CEBossBarTypeSelectionScreen(this,
                             readValue(field), selected -> writeValue(field, selected))));
                     widget = select;
                 } else if (field.type == Type.SELECT) {
-                    CEDatapackButton select = button(Component.literal(readValue(field)), cellX, y + 20, cellWidth, 20, false, () -> {});
+                    CEDatapackButton select = button(Component.literal(readValue(field)), cellX, y + labelHeight, cellWidth, 20, false, () -> {});
                     select.setAction(() -> openOptions(field, select));
                     widget = select;
                 } else if (field.type == Type.BOOLEAN) {
-                    widget = button(toggleLabel(readValue(field)), cellX, y + 20, cellWidth, 20, false, () -> {});
+                    widget = button(toggleLabel(readValue(field)), cellX, y + labelHeight, cellWidth, 20, false, () -> {});
                 } else {
-                    EditBox input = new EditBox(font, cellX, y + 20, cellWidth, 20, label);
+                    EditBox input = new EditBox(font, cellX, y + labelHeight, cellWidth, 20, label);
                     input.setMaxLength(256);
                     input.setValue(readValue(field));
                     input.setResponder(value -> writeValue(field, value));
@@ -790,7 +727,8 @@ public class CEDatapackEditorScreen extends Screen {
                         toggle.setMessage(toggleLabel(Boolean.toString(next)));
                     });
                 }
-                controls.add(new Control(widget, y, rowHeight, label, cellX, cellWidth, 20));
+                CEDatapackHelp.attach(widget, CEDatapackHelp.withTitle(label, CEDatapackHelp.field(document, field.key)));
+                controls.add(new Control(widget, y, rowHeight, label, cellX, cellWidth, labelHeight));
                 addRenderableWidget(widget);
             }
             y += rowHeight;
@@ -827,10 +765,12 @@ public class CEDatapackEditorScreen extends Screen {
         if (!options.stream().anyMatch(option -> option.equalsIgnoreCase(current))) options.add(current);
         options.sort(String.CASE_INSENSITIVE_ORDER);
         if (minecraft != null) {
-            minecraft.setScreen(new CEDatapackOptionSelectionScreen(this, fieldLabel(field.key), options, current, selected -> {
+            CEDatapackOptionSelectionScreen selector = new CEDatapackOptionSelectionScreen(this, fieldLabel(field.key), options, current, selected -> {
                 writeValue(field, selected);
                 target.setMessage(Component.literal(selected));
-            }));
+            });
+            if (field.key.equals("model")) selector.withModelPreview();
+            minecraft.setScreen(selector);
         }
     }
 
@@ -854,6 +794,7 @@ public class CEDatapackEditorScreen extends Screen {
             JsonObject loaded = JsonParser.parseString(json).getAsJsonObject();
             document.entrySet().clear();
             loaded.entrySet().forEach(entry -> document.add(entry.getKey(), entry.getValue().deepCopy()));
+            CEDatapackEditorData.normalizeIntegerLists(document);
             ensureStunAnimationDefaults();
             status = Component.translatable("config.combat_evolution.datapack_loaded");
         } catch (RuntimeException exception) {
@@ -904,6 +845,7 @@ public class CEDatapackEditorScreen extends Screen {
     }
 
     private void applyJsonFields() {
+        CEDatapackEditorData.normalizeIntegerLists(document);
         if (document.has("weaponLivingMotions") && document.get("weaponLivingMotions").isJsonArray()) {
             for (JsonElement element : document.getAsJsonArray("weaponLivingMotions")) {
                 if (!element.isJsonObject()) continue;
@@ -1035,7 +977,7 @@ public class CEDatapackEditorScreen extends Screen {
         renderBackground(graphics);
         graphics.fill(0, 0, width, height, 0xB0090D13);
         drawPanel(graphics);
-        graphics.drawCenteredString(font, title, width / 2, panelTop + 10, 0xFFF1F5F9);
+        CEDatapackHelp.drawTitle(graphics, font, title, panelLeft, panelWidth, panelTop + 10);
         graphics.enableScissor(panelLeft + 4, viewportTop, panelLeft + panelWidth - 4, viewportBottom);
         for (SectionRegion region : sectionRegions) {
             int regionTop = region.top - scroll;
@@ -1049,7 +991,15 @@ public class CEDatapackEditorScreen extends Screen {
             if (control.sectionKey != null) {
                 graphics.fill(panelLeft + 12, screenY + 18, panelLeft + panelWidth - 18, screenY + 19, 0xFF344658);
             } else if (control.label != null) {
-                graphics.drawString(font, control.label, control.x, screenY + 4, 0xFFCBD6E2);
+                if (control.widgetOffset > 0) {
+                    int labelY = screenY + 4;
+                    for (var line : font.split(control.label, Math.max(1, control.width - 4))) {
+                        graphics.drawString(font, line, control.x, labelY, 0xFFCBD6E2);
+                        labelY += 10;
+                    }
+                } else graphics.drawString(font,
+                        font.plainSubstrByWidth(control.label.getString(), Math.max(1, control.width)),
+                        control.x, screenY + 4, 0xFFCBD6E2);
             }
         }
         for (SectionRegion region : sectionRegions) {
@@ -1089,88 +1039,19 @@ public class CEDatapackEditorScreen extends Screen {
                 graphics.drawCenteredString(font, statusText, panelLeft + panelWidth / 2, footerTop + 6, 0xFFFFCF79);
             }
         }
-        drawSectionTooltip(graphics, mouseX, mouseY);
-    }
-
-    private void drawSectionTooltip(GuiGraphics graphics, int mouseX, int mouseY) {
-        Control hoveredControl = null;
-        if (mouseY >= viewportTop && mouseY < viewportBottom) {
-            for (Control control : controls) {
-                if (!(control.widget instanceof CEDatapackButton button) || button.getCustomTooltip() == null || !button.visible) continue;
-                if (mouseX >= button.getX() && mouseX < button.getX() + button.getWidth()
-                        && mouseY >= button.getY() && mouseY < button.getY() + button.getHeight()) {
-                    hoveredControl = control;
-                    break;
-                }
+        Component help = null;
+        if (mouseY >= viewportTop && mouseY < viewportBottom) for (Control control : controls) {
+            if (control.sectionKey != null || control.label == null || control.widget == null) continue;
+            int y = control.y - scroll;
+            int labelBottom = control.widgetOffset > 0 ? y + control.widgetOffset : y + control.height;
+            int labelRight = control.widgetOffset > 0 ? control.x + control.width : control.widget.getX() - 4;
+            if (mouseX >= control.x && mouseX < labelRight && mouseY >= y && mouseY < labelBottom) {
+                help = CEDatapackHelp.withTitle(control.label, CEDatapackHelp.label(control.label));
+                break;
             }
         }
-
-        long now = System.nanoTime() / 1_000_000L;
-        long elapsed = tooltipLastUpdate == 0 ? 16 : Math.min(50, Math.max(0, now - tooltipLastUpdate));
-        tooltipLastUpdate = now;
-        float fadeStep = elapsed / 110.0F;
-        float moveStep = 1.0F - (float) Math.exp(-elapsed / 85.0F);
-        if (hoveredControl != null) {
-            String nextKey = hoveredControl.sectionKey;
-            if (!nextKey.equals(tooltipKey)) {
-                tooltipKey = nextKey;
-                tooltipTitle = hoveredControl.label;
-                tooltipText = ((CEDatapackButton) hoveredControl.widget).getCustomTooltip();
-            }
-
-            List<net.minecraft.util.FormattedCharSequence> previewLines = font.split(tooltipText, Math.max(1, Math.min(220, width - 24)));
-            int textWidth = font.width(tooltipTitle);
-            for (var line : previewLines) textWidth = Math.max(textWidth, font.width(line));
-            int boxWidth = Math.max(1, Math.min(width - 8, textWidth + 20));
-            int boxHeight = 28 + previewLines.size() * 10;
-            int targetX = mouseX + 14;
-            if (targetX + boxWidth > width - 4) targetX = mouseX - boxWidth - 14;
-            tooltipTargetX = Math.max(4, Math.min(targetX, width - boxWidth - 4));
-            int targetY = mouseY + 14;
-            if (targetY + boxHeight > height - 4) targetY = mouseY - boxHeight - 10;
-            tooltipTargetY = Math.max(4, Math.min(targetY, height - boxHeight - 4));
-
-            if (!tooltipPositionInitialized) {
-                tooltipX = tooltipTargetX;
-                tooltipY = tooltipTargetY;
-                tooltipPositionInitialized = true;
-            } else {
-                tooltipX += (tooltipTargetX - tooltipX) * moveStep;
-                tooltipY += (tooltipTargetY - tooltipY) * moveStep;
-            }
-            tooltipAlpha = Math.min(1.0F, tooltipAlpha + fadeStep);
-        } else {
-            tooltipAlpha = Math.max(0.0F, tooltipAlpha - fadeStep);
-        }
-        if (tooltipAlpha <= 0.0F || tooltipText == null || tooltipTitle == null) return;
-
-        List<net.minecraft.util.FormattedCharSequence> lines = font.split(tooltipText, Math.max(1, Math.min(220, width - 24)));
-        int textWidth = font.width(tooltipTitle);
-        for (var line : lines) textWidth = Math.max(textWidth, font.width(line));
-        int boxWidth = Math.max(1, Math.min(width - 8, textWidth + 20));
-        int boxHeight = 28 + lines.size() * 10;
-        int x = Math.max(4, Math.min((int) tooltipX, width - boxWidth - 4));
-        int y = Math.max(4, Math.min((int) tooltipY, height - boxHeight - 4));
-        int alpha = Math.round(tooltipAlpha * 255.0F);
-        int offsetY = Math.round((1.0F - tooltipAlpha) * 3.0F);
-
-        graphics.pose().pushPose();
-        graphics.pose().translate(0.0D, 0.0D, 400.0D);
-        graphics.pose().translate(0.0D, offsetY, 0.0D);
-        graphics.fill(x, y, x + boxWidth, y + boxHeight, withAlpha(0xF0161D27, alpha));
-        graphics.fill(x, y, x + boxWidth, y + 1, withAlpha(0xFF64D2FF, alpha));
-        graphics.fill(x, y, x + 2, y + boxHeight, withAlpha(0xFF64D2FF, alpha));
-        graphics.fill(x + 2, y + boxHeight - 1, x + boxWidth, y + boxHeight, withAlpha(0xFF405165, alpha));
-        graphics.drawString(font, tooltipTitle, x + 10, y + 5, withAlpha(0xFF8BE2FF, alpha));
-        for (int index = 0; index < lines.size(); index++) {
-            graphics.drawString(font, lines.get(index), x + 10, y + 16 + index * 10, withAlpha(0xFFEAF7FC, alpha));
-        }
-        graphics.pose().popPose();
-    }
-
-    private int withAlpha(int color, int alpha) {
-        int colorAlpha = color >>> 24;
-        return ((colorAlpha * alpha / 255) << 24) | (color & 0x00FFFFFF);
+        CEDatapackHelp.render(this, graphics, font, mouseX, mouseY, help, false,
+                widget -> fixedButtons.contains(widget) || mouseY >= viewportTop && mouseY < viewportBottom);
     }
 
     private void addFixedButton(CEDatapackButton button) {
@@ -1268,7 +1149,7 @@ public class CEDatapackEditorScreen extends Screen {
 
     private static final class Control {
         private final AbstractWidget widget;
-        private final int y, height, x, widgetOffset;
+        private final int y, height, x, width, widgetOffset;
         private final Component section, label;
         private final String sectionKey;
         private Control(AbstractWidget widget, int y, int height) { this(widget, y, height, null, 0, 0, null, 0, null); }
@@ -1278,7 +1159,7 @@ public class CEDatapackEditorScreen extends Screen {
         private Control(AbstractWidget widget, int y, int height, Component label, int x, int width, String sectionKey) { this(widget, y, height, label, x, width, null, 0, sectionKey); }
         private Control(AbstractWidget widget, int y, int height, Component label, int x, int width, Component section, int widgetOffset) { this(widget, y, height, label, x, width, section, widgetOffset, null); }
         private Control(AbstractWidget widget, int y, int height, Component label, int x, int width, Component section, int widgetOffset, String sectionKey) {
-            this.widget = widget; this.y = y; this.height = height; this.label = label; this.x = x; this.section = section; this.widgetOffset = widgetOffset; this.sectionKey = sectionKey;
+            this.widget = widget; this.y = y; this.height = height; this.label = label; this.x = x; this.width = width; this.section = section; this.widgetOffset = widgetOffset; this.sectionKey = sectionKey;
         }
     }
 

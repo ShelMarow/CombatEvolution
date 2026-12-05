@@ -1,10 +1,13 @@
 package net.shelmarow.combat_evolution.ai.util;
 
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.control.MoveControl;
 import net.shelmarow.combat_evolution.ai.StaminaStatus;
 import net.shelmarow.combat_evolution.ai.iml.ILivingEntityData;
 import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
+import yesman.epicfight.world.capabilities.entitypatch.MobPatch;
 import yesman.epicfight.world.entity.ai.attribute.EpicFightAttributes;
 
 public class CEPatchUtils {
@@ -97,5 +100,18 @@ public class CEPatchUtils {
     public static void setWander(LivingEntityPatch<?> entityPatch, boolean wander){
         ILivingEntityData entityData = (ILivingEntityData) entityPatch;
         entityData.combat_evolution$setWander(wander);
+    }
+
+    public static void stopWander(MobPatch<?> entityPatch) {
+        setWander(entityPatch, false);
+        Mob mob = entityPatch.getOriginal();
+        MoveControl moveControl = mob.getMoveControl();
+        // 不再排队执行 strafe(0, 0)，避免被同一 Tick 的寻路覆盖后遗留横向输入。
+        if (moveControl.operation == MoveControl.Operation.STRAFE) {
+            moveControl.operation = MoveControl.Operation.WAIT;
+        }
+        mob.setSpeed(0.0F);
+        mob.setZza(0.0F);
+        mob.setXxa(0.0F);
     }
 }

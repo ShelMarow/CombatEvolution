@@ -3,19 +3,23 @@ package net.shelmarow.combat_evolution.network;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkRegistry;
+import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 import net.shelmarow.combat_evolution.CombatEvolution;
 import net.shelmarow.combat_evolution.ai.network.SPCEDataPacket;
 import net.shelmarow.combat_evolution.bgm.network.S2CRemoveMusicPacket;
 import net.shelmarow.combat_evolution.bgm.network.S2CRequestMusicPacket;
+import net.shelmarow.combat_evolution.client.camera.CameraPlaybackPacket;
 import net.shelmarow.combat_evolution.network.client.C2SRequestAssassinationEligibilityPacket;
 import net.shelmarow.combat_evolution.network.client.C2STryExecutionPacket;
 import net.shelmarow.combat_evolution.network.server.*;
 
+import java.util.Optional;
+
 public class CENetworkHandler {
 
-    private static final String PROTOCOL_VERSION = "1";
+    private static final String PROTOCOL_VERSION = "3";
     private static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(CombatEvolution.MOD_ID, "main"))
             .networkProtocolVersion(() -> PROTOCOL_VERSION)
@@ -51,6 +55,11 @@ public class CENetworkHandler {
 
         CHANNEL.registerMessage(packetId++, C2SRequestAssassinationEligibilityPacket.class, C2SRequestAssassinationEligibilityPacket::encode, C2SRequestAssassinationEligibilityPacket::decode, C2SRequestAssassinationEligibilityPacket::handle);
         CHANNEL.registerMessage(packetId++, C2STryExecutionPacket.class, C2STryExecutionPacket::encode,C2STryExecutionPacket::decode, C2STryExecutionPacket::handle);
+
+        CHANNEL.registerMessage(packetId++, S2CScreenShakePacket.class, S2CScreenShakePacket::encode,
+                S2CScreenShakePacket::decode, S2CScreenShakePacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(packetId++, CameraPlaybackPacket.class, CameraPlaybackPacket::encode,
+                CameraPlaybackPacket::decode, CameraPlaybackPacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
     }
 
 }

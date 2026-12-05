@@ -10,38 +10,22 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.ArrayList;
 import java.util.List;
 
 @OnlyIn(Dist.CLIENT)
 final class CEBehaviorGlobalSelectionScreen extends Screen {
     private final Screen parent;
     private final JsonObject node;
-    private final JsonObject document;
-    private final List<String> available = new ArrayList<>();
+    private final List<String> available;
     private final CEDatapackScrollbar leftScrollbar = new CEDatapackScrollbar();
     private final CEDatapackScrollbar rightScrollbar = new CEDatapackScrollbar();
     private int left, top, panelWidth, bottom, listTop, listBottom, leftScroll, rightScroll;
 
-    CEBehaviorGlobalSelectionScreen(Screen parent, JsonObject node, JsonObject document) {
+    CEBehaviorGlobalSelectionScreen(Screen parent, JsonObject node, JsonObject group) {
         super(Component.translatable("config.combat_evolution.datapack_field.allowedGlobalNameList"));
         this.parent = parent;
         this.node = node;
-        this.document = document;
-        if (document != null && document.has("combatBehaviors") && document.get("combatBehaviors").isJsonArray()) {
-            for (JsonElement group : document.getAsJsonArray("combatBehaviors")) {
-                if (!group.isJsonObject() || !group.getAsJsonObject().has("behaviorRoots")) continue;
-                for (JsonElement entry : group.getAsJsonObject().getAsJsonArray("behaviorRoots")) {
-                    if (!entry.isJsonObject()) continue;
-                    JsonObject root = entry.getAsJsonObject();
-                    if (root.has("rootName") && root.has("isGlobal") && root.get("isGlobal").getAsBoolean()) {
-                        String name = root.get("rootName").getAsString();
-                        if (!available.contains(name)) available.add(name);
-                    }
-                }
-            }
-        }
-        available.sort(String.CASE_INSENSITIVE_ORDER);
+        available = CEBehaviorGroupData.globalRootNames(group);
     }
 
     private JsonArray selected() {
@@ -57,6 +41,7 @@ final class CEBehaviorGlobalSelectionScreen extends Screen {
         left = (width - panelWidth) / 2;
         top = Math.min(8, Math.max(0, height / 12));
         bottom = Math.max(top + 1, height - 8);
+        addRenderableWidget(CEDatapackHelp.toggle(left, top, panelWidth));
         listTop = top + 48;
         listBottom = Math.max(listTop, bottom - 38);
         addRenderableWidget(new CEDatapackButton(left + panelWidth - 106, bottom - 28, 94, 20,
@@ -128,7 +113,7 @@ final class CEBehaviorGlobalSelectionScreen extends Screen {
         renderBackground(graphics);
         graphics.fill(0, 0, width, height, 0xB0090D13);
         graphics.fill(left, top, left + panelWidth, bottom, 0xE6161D27);
-        graphics.drawCenteredString(font, title, width / 2, top + 10, 0xFFF1F5F9);
+        CEDatapackHelp.drawTitle(graphics, font, title, left, panelWidth, top + 10);
         int mid = left + panelWidth / 2;
         graphics.drawString(font, Component.translatable("config.combat_evolution.datapack_global_selected"), left + 12, top + 32, 0xFF8BE2FF);
         graphics.drawString(font, Component.translatable("config.combat_evolution.datapack_global_available"), mid + 12, top + 32, 0xFF8BE2FF);
@@ -136,10 +121,13 @@ final class CEBehaviorGlobalSelectionScreen extends Screen {
         graphics.fill(mid + 2, listTop, left + panelWidth - 8, listBottom, 0xFF111B25);
         graphics.fill(mid, listTop, mid + 1, listBottom, 0xFF46576B);
         graphics.enableScissor(left + 8, listTop, left + panelWidth - 8, listBottom);
-        drawColumn(graphics, selected(), leftScroll, left + 12, mid - 8, mouseX, mouseY);
+        drawColumn(graphics, selected(), leftScroll, left + 12, mid - 8, mouseX, mouseY, true);
         JsonArray all = new JsonArray();
         for (String name : available) all.add(name);
-        drawColumn(graphics, all, rightScroll, mid + 12, left + panelWidth - 8, mouseX, mouseY);
+        drawColumn(graphics, all, rightScroll, mid + 12, left + panelWidth - 8, mouseX, mouseY, false);
+        if (available.isEmpty())
+            graphics.drawWordWrap(font, Component.translatable("config.combat_evolution.datapack_global_empty"),
+                    mid + 12, listTop + 7, Math.max(1, left + panelWidth - 24 - mid), 0xFFA9B5C4);
         graphics.disableScissor();
         int visible = Math.max(1, (listBottom - listTop) / 23);
         leftScrollbar.render(graphics, mid - 10, listTop, listBottom, selected().size(), visible, leftScroll);
@@ -147,17 +135,37 @@ final class CEBehaviorGlobalSelectionScreen extends Screen {
                 available.size(), visible, rightScroll);
         CEDatapackViewport.drawDividers(graphics, left + 8, left + panelWidth - 8, listTop, listBottom);
         super.render(graphics, mouseX, mouseY, partialTick);
+        CEDatapackHelp.render(this, graphics, font, mouseX, mouseY,
+                unavailableHelp(mouseX, mouseY), true, widget -> true);
     }
 
-    private void drawColumn(GuiGraphics graphics, JsonArray entries, int scroll, int x, int right, int mouseX, int mouseY) {
+    private Component unavailableHelp(int mouseX, int mouseY) {
+        if (mouseX < left + 12 || mouseX >= left + panelWidth / 2 - 10
+                || mouseY < listTop || mouseY >= listBottom) return null;
+        int index = leftScroll + (mouseY - listTop) / 23;
+        JsonArray selected = selected();
+        if (index < 0 || index >= selected.size()) return null;
+        String name = selected.get(index).getAsString();
+        if (!available.contains(name))
+            return Component.literal(name).append("\n").append(
+                    Component.translatable("config.combat_evolution.datapack_global_unavailable_hint"));
+        return null;
+    }
+
+    private void drawColumn(GuiGraphics graphics, JsonArray entries, int scroll, int x, int right,
+                            int mouseX, int mouseY, boolean selectedColumn) {
         int rows = Math.max(0, (listBottom - listTop) / 23);
         for (int row = 0; row < rows && row + scroll < entries.size(); row++) {
             int y = listTop + row * 23;
             graphics.fill(x - 4, y, right, y + 22,
                     mouseX >= x && mouseX < right && mouseY >= y && mouseY < y + 22
                             ? 0xFF34485C : row % 2 == 0 ? 0xFF273746 : 0xFF202F3D);
-            graphics.drawString(font, font.plainSubstrByWidth(entries.get(row + scroll).getAsString(), right - x - 5),
-                    x, y + 7, 0xFFE7ECF2);
+            String name = entries.get(row + scroll).getAsString();
+            boolean unavailable = selectedColumn && !available.contains(name);
+            String label = unavailable
+                    ? Component.translatable("config.combat_evolution.datapack_global_unavailable", name).getString() : name;
+            graphics.drawString(font, font.plainSubstrByWidth(label, Math.max(1, right - x - 5)),
+                    x, y + 7, unavailable ? 0xFFFF9999 : 0xFFE7ECF2);
         }
     }
 }

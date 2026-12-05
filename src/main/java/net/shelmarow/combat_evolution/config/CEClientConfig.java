@@ -10,10 +10,13 @@ public class CEClientConfig {
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.BooleanValue PLAY_CE_MUSIC;
     public static final ForgeConfigSpec.BooleanValue ENABLE_SHADER_RENDERING;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_SCREEN_SHAKE;
+    public static final ForgeConfigSpec.DoubleValue SCREEN_SHAKE_STRENGTH;
     public static final ForgeConfigSpec.ConfigValue<String> HUD_TYPE;
     public static final ForgeConfigSpec.BooleanValue ICON_DISPLAY;
     public static final ForgeConfigSpec.BooleanValue ASSASSINATION_ICON_DISPLAY;
     public static final ForgeConfigSpec.BooleanValue SHOW_TEXT_DISPLAY;
+    public static final ForgeConfigSpec.BooleanValue SHOW_DATAPACK_HELP;
 
     public static final ForgeConfigSpec.EnumValue<HUDAlignment> ICON_ALIGNMENT;
     public static final ForgeConfigSpec.DoubleValue ICON_X;
@@ -35,6 +38,14 @@ public class CEClientConfig {
         ENABLE_SHADER_RENDERING = builder
                 .comment("Whether to render Combat Evolution shader effects")
                 .define("enableShaderRendering", true);
+
+        ENABLE_SCREEN_SHAKE = builder
+                .comment("是否启用战斗进化的屏幕晃动效果")
+                .define("enableScreenShake", true);
+
+        SCREEN_SHAKE_STRENGTH = builder
+                .comment("屏幕晃动的全局强度倍率，设为零时关闭，默认值为一")
+                .defineInRange("screenShakeStrength", 1.0D, 0.0D, 2.0D);
 
         builder.pop();
 
@@ -68,6 +79,12 @@ public class CEClientConfig {
                 .comment("Position Y of Execution Icon")
                 .defineInRange("iconY", 30D, -Double.MAX_VALUE, Double.MAX_VALUE);
 
+        builder.pop();
+
+        builder.push("datapackEditor");
+        SHOW_DATAPACK_HELP = builder
+                .comment("是否显示数据包编辑器中的功能说明提示")
+                .define("showHelpTooltips", true);
         builder.pop();
 
         CLIENT_SPEC = builder.build();

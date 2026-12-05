@@ -53,6 +53,13 @@ minecraft {
         }
         gameTestServer {
             property 'forge.enabledGameTestNamespaces', mod_id
+            // 使用独立测试目录，避免影响开发存档。
+            workingDirectory project.file('build/combatGameTest')
+            mods {
+                "${mod_id}" {
+                    source sourceSets.test
+                }
+            }
         }
 
         data {
@@ -88,10 +95,10 @@ dependencies {
     implementation fg.deobf("curse.maven:mmmmmmmmmmmm-225738:6860192")
 
     //客户端mod
-//    implementation fg.deobf("libs:betterlockon:2.0.10")
-//    implementation fg.deobf("curse.maven:free-cam-557076:4643128")
-//    implementation fg.deobf("curse.maven:embeddium-908741:5556138")
-//    implementation fg.deobf("curse.maven:oculus-581495:5299671")
+    implementation fg.deobf("libs:betterlockon:2.0.10")
+    implementation fg.deobf("curse.maven:free-cam-557076:4643128")
+    implementation fg.deobf("curse.maven:embeddium-908741:5556138")
+    implementation fg.deobf("curse.maven:oculus-581495:5299671")
 
     implementation 'org.spongepowered:mixin:0.8.5'
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'

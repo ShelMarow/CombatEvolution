@@ -175,7 +175,7 @@ public class CEDatapackMobPatch extends CEHumanoidPatch<Mob> implements CustomEx
 
     @Override
     public float getGuardHitImpactPercent(DamageSource damageSource){
-        return provider.guardHitImpact;
+        return provider.guardHitImpact * getBehaviorGuardCost();
     }
 
     @Override

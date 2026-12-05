@@ -12,6 +12,7 @@ import org.jetbrains.annotations.NotNull;
 public abstract class CEPostParticleRenderType implements ParticleRenderType {
     private final CEShaderEffect effect;
     private boolean captureStarted;
+    private CEShaderManager.RenderState state;
 
     protected CEPostParticleRenderType(CEShaderEffect effect) {
         this.effect = effect;
@@ -23,11 +24,23 @@ public abstract class CEPostParticleRenderType implements ParticleRenderType {
 
     @Override
     public final void begin(@NotNull BufferBuilder builder, @NotNull TextureManager textureManager) {
-        if (CEShaderManager.isEnabled()) {
-            effect.beginParticleCapture();
-            captureStarted = true;
+        state = CEShaderManager.RenderState.capture();
+        try {
+            if (CEShaderManager.isEnabled()) {
+                effect.beginParticleCapture();
+                captureStarted = true;
+            }
+            beginParticle(builder, textureManager);
+        } catch (RuntimeException | Error failure) {
+            try {
+                if (captureStarted) effect.endParticleCapture();
+            } finally {
+                captureStarted = false;
+                state.restore();
+                state = null;
+            }
+            throw failure;
         }
-        beginParticle(builder, textureManager);
     }
 
     @Override
@@ -41,7 +54,12 @@ public abstract class CEPostParticleRenderType implements ParticleRenderType {
                 }
             } finally {
                 captureStarted = false;
-                endParticle();
+                try {
+                    endParticle();
+                } finally {
+                    if (state != null) state.restore();
+                    state = null;
+                }
             }
         }
     }

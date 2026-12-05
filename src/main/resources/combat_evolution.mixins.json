@@ -12,6 +12,7 @@
     "CustomHumanoidMobPatchMixin",
     "CustomMobPatchMixin",
     "EFAttackAnimationMixin",
+    "EFEntityEventMixin",
     "EFLivingEntityPatchMixin",
     "EntityMixin",
     "EpicFightDamageSourceMixin",
@@ -23,10 +24,12 @@
     "StaticAnimationsMixin"
   ],
   "client": [
+    "client.BlendModeAccessor",
+    "client.CameraTransformAccess",
     "client.GameRendererMixin",
+    "client.KeyboardHandlerMixin",
     "client.LevelRendererAccessor",
     "client.LevelRendererMixin",
-    "client.KeyboardHandlerMixin",
     "client.ParticleEngineMixin"
   ]
 }

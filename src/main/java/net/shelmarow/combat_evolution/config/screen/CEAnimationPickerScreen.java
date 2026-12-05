@@ -18,7 +18,6 @@ import yesman.epicfight.gameasset.Armatures;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -42,6 +41,10 @@ final class CEAnimationPickerScreen extends Screen {
     private int listWidth;
     private int scroll;
     private final CEDatapackScrollbar scrollbar = new CEDatapackScrollbar();
+    private final List<CEDatapackButton> categoryButtons = new ArrayList<>();
+    private List<String> categories = List.of();
+    private String namespace = "";
+    private int categoryOffset;
 
     CEAnimationPickerScreen(Screen parent, AssetAccessor<? extends StaticAnimation> initial,
                             Consumer<AssetAccessor<? extends StaticAnimation>> onSelect) {
@@ -58,19 +61,28 @@ final class CEAnimationPickerScreen extends Screen {
 
     @Override
     protected void init() {
+        String query = search == null ? "" : search.getValue();
+        int previousScroll = scroll;
+        destroyPreview();
+        categoryButtons.clear();
         super.init();
         panelWidth = Math.max(1, Math.min(920, width - 16));
         left = (width - panelWidth) / 2;
         top = Math.min(10, Math.max(0, height / 10));
         bottom = Math.max(top + 1, height - 10);
+        addRenderableWidget(CEDatapackHelp.toggle(left, top, panelWidth));
         listLeft = left + 12;
         listWidth = Math.max(1, (panelWidth - 32) / 2);
-        search = new EditBox(font, listLeft, top + 38, listWidth, 20, Component.translatable("config.combat_evolution.datapack_search"));
+        search = new EditBox(font, listLeft, top + 62, listWidth, 20, Component.translatable("config.combat_evolution.datapack_search"));
         search.setHint(Component.translatable("config.combat_evolution.datapack_animation_search_hint"));
-        search.setResponder(this::filter);
         addRenderableWidget(search);
-        listTop = Math.min(top + 78, Math.max(top, bottom - 42));
+        search.setValue(query);
+        search.setResponder(this::filter);
+        filter(query);
+        scroll = previousScroll;
+        listTop = Math.min(top + 102, Math.max(top, bottom - 42));
         listBottom = Math.max(listTop, bottom - 42);
+        scroll = Math.min(scroll, Math.max(0, filtered.size() - visibleRows()));
 
         previewer = new ModelPreviewer(10, 20, 36, 60, null, null, Armatures.BIPED, Meshes.BIPED);
         int previewX = left + panelWidth / 2 + 8;
@@ -91,12 +103,72 @@ final class CEAnimationPickerScreen extends Screen {
     }
 
     private void filter(String text) {
+        categories = CEAnimationSearchData.namespaces(animations.stream()
+                .map(animation -> animation.registryName().toString()).toList(), text);
+        if (!categories.contains(namespace)) namespace = "";
+        categoryOffset = namespace.isEmpty() ? 0 : Math.max(0, categories.indexOf(namespace));
+        applyFilter(text);
+        rebuildCategories();
+    }
+
+    private void applyFilter(String text) {
         filtered.clear();
-        String query = text.trim().toLowerCase(Locale.ROOT);
         for (AssetAccessor<? extends StaticAnimation> animation : animations) {
-            if (query.isEmpty() || animation.registryName().toString().toLowerCase(Locale.ROOT).contains(query)) filtered.add(animation);
+            if (CEAnimationSearchData.matches(animation.registryName().toString(), text, namespace)) filtered.add(animation);
         }
         scroll = 0;
+    }
+
+    private void rebuildCategories() {
+        categoryButtons.forEach(this::removeWidget);
+        categoryButtons.clear();
+        int x = listLeft;
+        int y = top + 38;
+        Component all = Component.translatable("config.combat_evolution.datapack_animation_all_mods");
+        int allWidth = Math.min(listWidth, Math.max(40, font.width(all) + 14));
+        categoryButton(x, y, allWidth, all, namespace.isEmpty(), () -> chooseNamespace(""));
+        x += allWidth + 4;
+        int available = Math.max(0, listLeft + listWidth - x);
+        int totalWidth = categories.stream().mapToInt(id -> font.width(id) + 18).sum();
+        boolean paged = totalWidth > available;
+        int end = listLeft + listWidth - (paged ? 40 : 0);
+        int index = paged ? Math.min(categoryOffset, Math.max(0, categories.size() - 1)) : 0;
+        categoryOffset = index;
+        while (index < categories.size() && x < end) {
+            String id = categories.get(index);
+            int tabWidth = Math.min(font.width(id) + 14, end - x);
+            if (index > categoryOffset && font.width(id) + 14 > end - x) break;
+            categoryButton(x, y, tabWidth, Component.literal(id), id.equals(namespace), () -> chooseNamespace(id));
+            x += tabWidth + 4;
+            index++;
+        }
+        if (paged) {
+            int nextOffset = index;
+            CEDatapackButton previous = categoryButton(listLeft + listWidth - 38, y, 18, Component.literal("<"), false, () -> {
+                categoryOffset = Math.max(0, categoryOffset - 1);
+                rebuildCategories();
+            });
+            previous.active = categoryOffset > 0;
+            CEDatapackButton next = categoryButton(listLeft + listWidth - 18, y, 18, Component.literal(">"), false, () -> {
+                categoryOffset = nextOffset;
+                rebuildCategories();
+            });
+            next.active = index < categories.size();
+        }
+    }
+
+    private CEDatapackButton categoryButton(int x, int y, int width, Component label, boolean active, Runnable action) {
+        CEDatapackButton button = new CEDatapackButton(x, y, Math.max(1, width), 20, label, active, action);
+        CEDatapackHelp.attach(button, label.copy().append("\n").append(
+                Component.translatable("config.combat_evolution.datapack_animation_mod_filter_help")));
+        categoryButtons.add(button);
+        return addRenderableWidget(button);
+    }
+
+    private void chooseNamespace(String id) {
+        namespace = id;
+        applyFilter(search.getValue());
+        rebuildCategories();
     }
 
     private void setPreview(AssetAccessor<? extends StaticAnimation> animation) {
@@ -114,7 +186,19 @@ final class CEAnimationPickerScreen extends Screen {
 
     private void closePicker() {
         if (minecraft != null) minecraft.setScreen(parent);
-        if (previewer != null) previewer.onDestroy();
+    }
+
+    @Override
+    public void removed() {
+        destroyPreview();
+        super.removed();
+    }
+
+    private void destroyPreview() {
+        if (previewer != null) {
+            previewer.onDestroy();
+            previewer = null;
+        }
     }
 
     @Override
@@ -173,9 +257,9 @@ final class CEAnimationPickerScreen extends Screen {
         renderBackground(graphics);
         graphics.fill(0, 0, width, height, 0xB0090D13);
         drawPanel(graphics);
-        graphics.drawCenteredString(font, title, width / 2, top + 12, 0xFFF1F5F9);
+        CEDatapackHelp.drawTitle(graphics, font, title, left, panelWidth, top + 12);
         graphics.drawString(font, Component.translatable("config.combat_evolution.datapack_animation_available", filtered.size()),
-                listLeft, top + 61, 0xFF64D2FF);
+                listLeft, top + 86, 0xFF64D2FF);
         graphics.fill(listLeft, listTop, listLeft + listWidth, listBottom, 0xA91D2632);
         graphics.fill(listLeft, listTop, listLeft + listWidth, listTop + 1, 0xFF344658);
         int visible = Math.max(0, (listBottom - listTop) / ROW_HEIGHT);
@@ -201,6 +285,7 @@ final class CEAnimationPickerScreen extends Screen {
             graphics.drawString(font, id, left + panelWidth / 2 + 8, bottom - 39, 0xFFB9C8D8);
         }
         super.render(graphics, mouseX, mouseY, partialTick);
+        CEDatapackHelp.render(this, graphics, font, mouseX, mouseY);
     }
 
     private void drawPanel(GuiGraphics graphics) {

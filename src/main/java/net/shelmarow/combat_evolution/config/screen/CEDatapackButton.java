@@ -14,10 +14,10 @@ final class CEDatapackButton extends AbstractWidget {
     private boolean primary;
     private boolean sectionHeader;
     private boolean danger;
-    private Component customTooltip;
 
     CEDatapackButton(int x, int y, int width, int height, Component label, boolean primary, Runnable action) {
         super(x, y, width, height, label);
+        CEDatapackHelp.attach(this, CEDatapackHelp.label(label));
         this.action = action;
         this.primary = primary;
         this.danger = label.getString().equalsIgnoreCase("x");
@@ -39,14 +39,6 @@ final class CEDatapackButton extends AbstractWidget {
         this.sectionHeader = sectionHeader;
     }
 
-    void setCustomTooltip(Component customTooltip) {
-        this.customTooltip = customTooltip;
-    }
-
-    Component getCustomTooltip() {
-        return customTooltip;
-    }
-
     @Override
     protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         boolean hovered = isHoveredOrFocused();
@@ -59,7 +51,8 @@ final class CEDatapackButton extends AbstractWidget {
             String label = this.getMessage().getString();
             var font = Minecraft.getInstance().font;
             int color = active ? (hovered ? 0xFF8BE2FF : 0xFFE5EDF5) : 0xFF8793A0;
-            graphics.drawString(font, label, getX() + 8, getY() + (height - 8) / 2, color);
+            graphics.drawString(font, font.plainSubstrByWidth(label, Math.max(1, width - 16)),
+                    getX() + 8, getY() + (height - 8) / 2, color);
             return;
         }
         int fill = danger ? (hovered ? 0xFF803A42 : 0xFF603039) : !active ? 0xFF202832 : primary

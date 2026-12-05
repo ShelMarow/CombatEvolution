@@ -69,6 +69,7 @@ final class CEBehaviorRootsOverviewScreen extends Screen {
         left = (width - panelWidth) / 2;
         top = Math.min(8, Math.max(0, height / 12));
         bottom = Math.max(top + 1, height - 8);
+        addRenderableWidget(CEDatapackHelp.toggle(left, top, panelWidth));
         viewTop = top + 64;
         viewBottom = Math.max(viewTop, bottom - 38);
         listRight = left + Math.min(260, Math.max(90, panelWidth / 3));
@@ -242,7 +243,7 @@ final class CEBehaviorRootsOverviewScreen extends Screen {
         renderBackground(graphics);
         graphics.fill(0, 0, width, height, 0xB0090D13);
         graphics.fill(left, top, left + panelWidth, bottom, 0xE6161D27);
-        graphics.drawCenteredString(font, title, width / 2, top + 11, 0xFFF1F5F9);
+        CEDatapackHelp.drawTitle(graphics, font, title, left, panelWidth, top + 11);
         graphics.drawString(font, Component.translatable("config.combat_evolution.datapack_all_behavior_roots"),
                 left + 13, viewTop + 5, 0xFF8BE2FF);
         graphics.drawString(font, Component.translatable("config.combat_evolution.datapack_behavior_hierarchy"),
@@ -297,6 +298,7 @@ final class CEBehaviorRootsOverviewScreen extends Screen {
         }
         graphics.disableScissor();
         super.render(graphics, mouseX, mouseY, partialTick);
+        CEDatapackHelp.render(this, graphics, font, mouseX, mouseY);
     }
 
     private void drawBorder(GuiGraphics graphics, int x1, int x2) {

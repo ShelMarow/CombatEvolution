@@ -45,6 +45,14 @@ public final class ExecutionShaderEffect extends CEFullscreenShaderEffect {
     }
 
     @Override
+    public void close() {
+        super.close();
+        active = false;
+        progress = 0F;
+        startTime = -1;
+    }
+
+    @Override
     protected ResourceLocation shaderProgram() {
         return PROGRAM;
     }

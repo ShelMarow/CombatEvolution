@@ -4,7 +4,6 @@ import com.mojang.datafixers.util.Pair;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.ai.control.MoveControl;
 import net.minecraft.world.phys.Vec3;
 import net.shelmarow.combat_evolution.ai.condition.*;
 import net.shelmarow.combat_evolution.ai.event.*;
@@ -151,8 +150,8 @@ public class CECombatBehaviors<T extends MobPatch<?>> {
         //先选出condition通过且符合打断条件的行为，然后按照优先级和权重挑选
         List<Pair<Behavior<T>,Boolean>> usableBehaviors = new ArrayList<>();
 
-        //收集当前节点所属的子行为
-        List<Behavior<T>> temp = behaviors.stream().filter(b -> b.priority() > 0 && b.checkPredicates(mobPatch) && (!canBeInterrupted || b.canInterruptParent())).toList();
+        //打断窗口只选打断节点；普通衔接只选非打断节点。
+        List<Behavior<T>> temp = behaviors.stream().filter(b -> b.priority() > 0 && b.checkPredicates(mobPatch) && (canBeInterrupted == b.canInterruptParent())).toList();
         for (Behavior<T> behavior : temp) {
             usableBehaviors.add(new Pair<>(behavior,false));
         }
@@ -419,18 +418,31 @@ public class CECombatBehaviors<T extends MobPatch<?>> {
     @SuppressWarnings("unchecked")
     public void changeBehavior(MobPatch<?> mobPatch, String rootName, String behaviorName, boolean ignoreCondition) {
         for (BehaviorRoot<T> behaviorRoot : behaviorRoots) {
-            if(behaviorRoot.getRootName().equals(rootName)){
-                for(Behavior<T> behavior : behaviorRoot.getBehaviors()){
-                    if(behavior.getBehaviorName().equals(behaviorName)){
-                        if(ignoreCondition || currentBehavior.checkPredicates((T) mobPatch)){
-                            currentBehavior = behavior;
-                            currentBehavior.execute((T) mobPatch);
-                            break;
-                        }
-                    }
-                }
+            if (!behaviorRoot.getRootName().equals(rootName)) continue;
+            Behavior<T> target = findBehavior(behaviorRoot.getBehaviors(), behaviorName);
+            if (target == null) continue;
+
+            // 先验证目标行为，失败时保留正在执行的行为及其状态。
+            T patch = (T) mobPatch;
+            if (!ignoreCondition && !target.checkPredicates(patch)) return;
+            if (currentBehavior != null) {
+                currentBehavior.stopGuardAndWander(patch);
+                currentBehavior.behaviorFinished();
+                currentBehavior.resetAllCooldown();
             }
+            currentBehavior = target;
+            currentBehavior.execute(patch);
+            return;
         }
+    }
+
+    private Behavior<T> findBehavior(List<Behavior<T>> behaviors, String behaviorName) {
+        for (Behavior<T> behavior : behaviors) {
+            if (behavior.getBehaviorName().equals(behaviorName)) return behavior;
+            Behavior<T> child = findBehavior(behavior.getNextBehaviors(), behaviorName);
+            if (child != null) return child;
+        }
+        return null;
     }
 
     public void resetAllRootCooldown(){
@@ -801,6 +813,8 @@ public class CECombatBehaviors<T extends MobPatch<?>> {
         }
 
         public void execute(T mobPatch) {
+            this.guardParams.guardHit = this.guardParams.maxGuardHit;
+            this.guardParams.canCounter = false;
             this.behavior.accept(mobPatch);
             this.eventManager.execute(BehaviorStartEvent.class, new BehaviorStartEvent.EventParams(mobPatch));
             mobPatch.updateEntityState();
@@ -810,7 +824,7 @@ public class CECombatBehaviors<T extends MobPatch<?>> {
             commonParams.timeCount = commonParams.behaviorTime;
             commonParams.waitTime = commonParams.totalWaitTime;
             if(mobPatch instanceof CEHumanoidPatch<?> ceHumanoidPatch){
-                ceHumanoidPatch.setGuardHitCost(guardParams.guardCost);
+                ceHumanoidPatch.setBehaviorGuardCost(guardParams.guardCost);
             }
             this.state = BehaviorState.RUNNING;
         }
@@ -912,8 +926,7 @@ public class CECombatBehaviors<T extends MobPatch<?>> {
         public void stopGuardAndWander(T mobPatch) {
             //结束游荡
             if(type == BehaviorType.WANDER || type == BehaviorType.GUARD_WANDER) {
-                CEPatchUtils.setWander(mobPatch, false);
-                mobPatch.getOriginal().getMoveControl().strafe(0,0);
+                CEPatchUtils.stopWander(mobPatch);
             }
             //结束防御
             if(type == BehaviorType.GUARD || type == BehaviorType.GUARD_WANDER) {
@@ -1350,6 +1363,10 @@ public class CECombatBehaviors<T extends MobPatch<?>> {
                         livingEntityData.combat_evolution$setCanModifySpeed(params.shouldChangeSpeed());
                         livingEntityData.combat_evolution$setAttackSpeed(params.getPlaySpeed());
                     }
+                    // 旧防御动画结束时会清理行为参数，必须在反击动画切换完成后重新启用。
+                    this.animationParams.canApplyPhaseParams = true;
+                    this.commonParams.shouldExecuteTimeEvent = true;
+                    this.commonParams.shouldExecuteHitEvent = true;
                 };
                 return this;
             }

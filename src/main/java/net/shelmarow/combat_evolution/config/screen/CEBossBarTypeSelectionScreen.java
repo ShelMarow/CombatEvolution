@@ -42,6 +42,7 @@ final class CEBossBarTypeSelectionScreen extends Screen {
         left = (width - panelWidth) / 2;
         top = Math.min(8, Math.max(0, height / 12));
         bottom = Math.max(top + 1, height - 8);
+        addRenderableWidget(CEDatapackHelp.toggle(left, top, panelWidth));
 
         int contentLeft = left + 12;
         int contentRight = left + panelWidth - 12;
@@ -123,7 +124,7 @@ final class CEBossBarTypeSelectionScreen extends Screen {
         renderBackground(graphics);
         graphics.fill(0, 0, width, height, 0xB0090D13);
         drawPanel(graphics, left, top, panelWidth, bottom - top, 0xE6161D27, 0xFF3A4656);
-        graphics.drawCenteredString(font, title, width / 2, top + 11, 0xFFF1F5F9);
+        CEDatapackHelp.drawTitle(graphics, font, title, left, panelWidth, top + 11);
 
         graphics.drawString(font, Component.translatable("config.combat_evolution.datapack_field.ceBossBar_bossBarType"),
                 listLeft, top + 34, 0xFF8BE2FF);
@@ -174,6 +175,7 @@ final class CEBossBarTypeSelectionScreen extends Screen {
             selected.renderPreview(graphics, drawX, drawY, scale);
         }
         super.render(graphics, mouseX, mouseY, partialTick);
+        CEDatapackHelp.render(this, graphics, font, mouseX, mouseY);
     }
 
     private void drawPanel(GuiGraphics graphics, int x, int y, int width, int height, int fill, int outline) {

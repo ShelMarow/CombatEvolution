@@ -58,6 +58,7 @@ final class CEDatapackWeaponCategorySelectionScreen extends Screen {
         left = (width - panelWidth) / 2;
         top = Math.min(8, Math.max(0, height / 12));
         bottom = Math.max(top + 1, height - 8);
+        addRenderableWidget(CEDatapackHelp.toggle(left, top, panelWidth));
         search = new EditBox(font, left + 12, top + 32, Math.max(1, panelWidth - 24), 20, title);
         search.setHint(Component.translatable("config.combat_evolution.datapack_search_weapon_category_hint"));
         search.setResponder(this::filter);
@@ -136,7 +137,7 @@ final class CEDatapackWeaponCategorySelectionScreen extends Screen {
         graphics.fill(left, bottom - 1, left + panelWidth, bottom, 0xFF3A4656);
         graphics.fill(left, top, left + 1, bottom, 0xFF3A4656);
         graphics.fill(left + panelWidth - 1, top, left + panelWidth, bottom, 0xFF3A4656);
-        graphics.drawCenteredString(font, title, width / 2, top + 11, 0xFFF1F5F9);
+        CEDatapackHelp.drawTitle(graphics, font, title, left, panelWidth, top + 11);
         graphics.drawString(font, Component.translatable("config.combat_evolution.datapack_selected_count", selected.size()),
                 left + 13, top + 58, 0xFF64D2FF);
         graphics.fill(left + 8, listTop, left + panelWidth - 8, listBottom, 0xA91D2632);
@@ -160,5 +161,6 @@ final class CEDatapackWeaponCategorySelectionScreen extends Screen {
                 filtered.size(), visibleRows(), scroll);
         CEDatapackViewport.drawDividers(graphics, left + 8, left + panelWidth - 8, listTop, listBottom);
         super.render(graphics, mouseX, mouseY, partialTick);
+        CEDatapackHelp.render(this, graphics, font, mouseX, mouseY);
     }
 }

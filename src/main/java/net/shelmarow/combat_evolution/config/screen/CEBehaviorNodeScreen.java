@@ -3,6 +3,7 @@ package net.shelmarow.combat_evolution.config.screen;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -84,6 +85,7 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
             CEDatapackButton button = new CEDatapackButton(innerX + index * (width + gap), y, width, 22,
                     Component.translatable("config.combat_evolution.datapack_behavior_type." + value),
                     value.equals(type()), () -> switchType(value));
+            CEDatapackHelp.attach(button, CEDatapackHelp.text("behavior." + value));
             addContentWidget(button);
         }
         y += 30;
@@ -103,26 +105,39 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
         if (!collapsed.contains("params")) {
             int start = y;
             y += 5;
+            y = addHint(Component.translatable("config.combat_evolution.datapack_params.execution"), y);
             y = addFields(node, List.of(
                     Field.integer("stopByStun", 1), Field.integer("waitTime", 0),
-                    Field.integer("addCoolDown", 0), Field.integer("setCoolDown", 0),
-                    Field.decimal("addStamina", 0), Field.decimal("setStamina", 0),
-                    Field.bool("canInterruptParent", false), Field.integer("setPhase", 0),
-                    Field.integer("addPhase", 0), Field.decimal("jump", 0)), y);
+                    Field.decimal("jump", 0), Field.bool("canInterruptParent", false)), y);
+            y = addHint(Component.translatable("config.combat_evolution.datapack_params.interrupt"), y + 5);
             y = addFullWidthField(node, Field.cycle("interruptType", "NONE", "NONE", "TIME", "LEVEL"), y);
-            if (node.has("interruptType") && !node.get("interruptType").getAsString().equals("NONE"))
+            String interruptType = node.has("interruptType") ? node.get("interruptType").getAsString() : "NONE";
+            if (interruptType.equalsIgnoreCase("TIME")) {
+                y = addHint(Component.translatable("config.combat_evolution.datapack_hint.interrupt_time"), y);
                 y = addNumberPair(node, "interruptedWindow", y);
+            } else if (interruptType.equalsIgnoreCase("LEVEL")) {
+                y = addHint(Component.translatable("config.combat_evolution.datapack_hint.interrupt_levels"), y);
+                y = addFullWidthField(node, Field.integerList("interruptedWindow"), y);
+            }
             y = addFullWidthField(node, Field.bool("canInsertGlobalBehavior", false), y);
             if (node.has("canInsertGlobalBehavior") && node.get("canInsertGlobalBehavior").getAsBoolean())
                 y = addAction(Component.translatable("config.combat_evolution.datapack_field.allowedGlobalNameList"),
                         y, innerWidth, false, () -> minecraft.setScreen(new CEBehaviorGlobalSelectionScreen(this,
-                                node, rootScreen == null ? null : rootScreen.document())));
+                                node, rootScreen == null ? null : rootScreen.group())));
+            y = addHint(Component.translatable("config.combat_evolution.datapack_params.resources"), y + 5);
+            y = addFields(node, List.of(
+                    Field.integer("addCoolDown", 0), Field.integer("setCoolDown", 0),
+                    Field.decimal("addStamina", 0), Field.decimal("setStamina", 0),
+                    Field.integer("addPhase", 0), Field.integer("setPhase", 0)), y);
             y += 5;
             addBorder(start, y);
         }
 
         y += 13;
-        y = addFoldHeader(Component.translatable("config.combat_evolution.datapack_behavior_event_list"),
+        int eventCount = CEDatapackEditorData.ALL_EVENTS.stream()
+                .mapToInt(key -> CEDatapackEditorData.eventCount(node.get(key))).sum();
+        y = addFoldHeader(Component.translatable("config.combat_evolution.datapack_counted_section",
+                        Component.translatable("config.combat_evolution.datapack_behavior_event_list"), eventCount),
                 collapsed.contains("events"), () -> toggle("events"), y);
         if (!collapsed.contains("events")) {
             int start = y;
@@ -133,7 +148,9 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
         }
 
         y += 13;
-        y = addFoldHeader(Component.translatable("config.combat_evolution.datapack_behavior_child_list"),
+        y = addFoldHeader(Component.translatable("config.combat_evolution.datapack_counted_section",
+                        Component.translatable("config.combat_evolution.datapack_behavior_child_list"),
+                        array(node, "nextBehaviors").size()),
                 collapsed.contains("children"), () -> toggle("children"), y);
         if (!collapsed.contains("children")) {
             int start = y;
@@ -155,11 +172,7 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
         for (String key : List.of("animation", "animationParams", "counterAnimation", "counterType", "counterChance",
                 "maxGuardHit", "guardCost", "resetGuardTime", "guardTime", "guardWithWander",
                 "guardAnimation", "wanderTime", "forward", "strafe")) node.remove(key);
-        if (!nextType.equals("animation")) {
-            node.remove("timeEvents");
-            node.remove("blockedEvents");
-        }
-        if (nextType.equals("wander")) node.remove("hitEvents");
+        CEDatapackEditorData.removeUnsupportedEvents(nextType, node);
         node.addProperty("behaviorType", nextType);
         if (nextType.equals("defense")) {
             node.addProperty("counterType", "RANDOM");
@@ -174,28 +187,37 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
 
     private int addConditions(int y) {
         JsonArray conditions = array(node, "conditions");
+        if (conditions.isEmpty()) y = addHint(Component.translatable("config.combat_evolution.datapack_hint.conditions", 0), y);
         for (int index = 0; index < conditions.size(); index++) {
             if (!conditions.get(index).isJsonObject()) continue;
             JsonObject condition = conditions.get(index).getAsJsonObject();
             String name = condition.has("type") ? condition.get("type").getAsString() : "?";
             int itemTop = y;
-            y += 4;
-            y = addInlineHeader(Component.literal(name), condition, y,
+            y += 2;
+            y = addInlineHeader(conditionLabel(name), CEDatapackHelp.condition(name), condition, y,
                     () -> { conditions.remove(condition); minecraft.setScreen(this); });
-            if (expandedItems.contains(condition)) {
-                y += 7;
-                y = addInsetFields(condition, conditionFields(name, condition), y);
-            }
-            y += 4;
+            if (expandedItems.contains(condition))
+                y = addCompactFields(condition, conditionFields(name, condition), y + 2);
+            y += 2;
             addItemBorder(itemTop, y);
-            y += 3;
+            y += 2;
         }
         return addAction(Component.translatable("config.combat_evolution.datapack_add_condition"), y, 180,
                 true, () -> minecraft.setScreen(new CEDatapackOptionSelectionScreen(this,
                         Component.translatable("config.combat_evolution.datapack_add_condition"),
                         EpicFightConditions.REGISTRY.get().getKeys().stream().map(Object::toString).sorted().toList(), "",
-                        selected -> conditions.add(newCondition(selected)), Component::literal,
-                        Component.translatable("config.combat_evolution.datapack_search_condition_hint"))));
+                        selected -> {
+                            JsonObject condition = newCondition(selected);
+                            conditions.add(condition);
+                            expandedItems.add(condition);
+                        }, type -> conditionLabel(type).copy().append("  [" + type + "]"),
+                        Component.translatable("config.combat_evolution.datapack_search_condition_hint")).withHelp(CEDatapackHelp::condition)));
+    }
+
+    private static Component conditionLabel(String type) {
+        String key = "config.combat_evolution.datapack_condition." + type.replace(':', '.');
+        return net.minecraft.client.resources.language.I18n.exists(key)
+                ? Component.translatable(key) : Component.literal(type);
     }
 
     private JsonObject newCondition(String type) {
@@ -236,16 +258,18 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
 
     private List<Field> conditionFields(String type, JsonObject condition) {
         List<Field> fields = new ArrayList<>();
-        if (type.endsWith("target_in_distance") || type.endsWith("within_distance")
-                || type.endsWith("phase_between") || type.endsWith("attack_level")
+        if (type.endsWith("phase_between") || type.endsWith("attack_level")) {
+            fields.add(Field.integer("min", 0));
+            fields.add(Field.integer("max", 1));
+        } else if (type.endsWith("target_in_distance") || type.endsWith("within_distance")
                 || type.endsWith("within_angle") || type.endsWith("within_angle_horizontal")) {
             fields.add(Field.decimal("min", 0));
             fields.add(Field.decimal("max", type.contains("angle") ? 180 : 4));
-        } else if (type.endsWith("phase_contain")) fields.add(Field.numberList("phases"));
-        else if (type.endsWith("attack_level_contain")) fields.add(Field.numberList("levels"));
+        } else if (type.endsWith("phase_contain")) fields.add(Field.integerList("phases"));
+        else if (type.endsWith("attack_level_contain")) fields.add(Field.integerList("levels"));
         else if (type.endsWith("entity_tag")) fields.add(Field.text("tag", ""));
         else if (type.endsWith("current_angle")) {
-            fields.add(Field.cycle("side", "left", "left", "right"));
+            fields.add(Field.cycle("side", "left", CEDatapackEditorData.angleSides()));
             fields.add(Field.decimal("first", 0));
             fields.add(Field.decimal("second", 180));
         } else if (type.endsWith("health_check") || type.endsWith("stamina_check")) {
@@ -328,6 +352,7 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
                 }
                 minecraft.setScreen(this);
             });
+            CEDatapackHelp.attach(mode, CEDatapackHelp.text("field.guardWithWander"));
             addContentWidget(mode);
             y += 28;
             y = addFullWidthField(node, Field.integer(wandering ? "guardWithWander" : "guardTime", 60), y);
@@ -351,6 +376,7 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
             minecraft.setScreen(new CEAnimationPickerScreen(this, current,
                     selected -> node.addProperty(key, selected.registryName().toString())));
         });
+        CEDatapackHelp.attach(choose, CEDatapackHelp.field(node, key));
         addContentWidget(choose);
         return y + 42;
     }
@@ -362,23 +388,19 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
                 CEDatapackFormScreen.Field.decimal("damageMultiplier", 1),
                 CEDatapackFormScreen.Field.decimal("impactMultiplier", 1),
                 CEDatapackFormScreen.Field.decimal("armorNegationMultiplier", 1),
-                CEDatapackFormScreen.Field.select("stunType", "default",
-                        "default", "short", "long", "hold", "fall", "knockdown", "neutralize"),
-                CEDatapackFormScreen.Field.stringList("damage_tags"))));
+                CEDatapackFormScreen.Field.select("stunType", "default", CEDatapackEditorData.phaseStunTypes()),
+                CEDatapackFormScreen.Field.damageTags())));
     }
 
     private List<String> availableEvents() {
-        List<String> keys = new ArrayList<>(List.of("onBehaviorStart", "onHurtEvent",
-                "onGuardHit", "beforeCounter", "onCounterStart"));
-        if (type().equals("animation")) keys.addAll(List.of("timeEvents", "blockedEvents"));
-        if (!type().equals("wander")) keys.add("hitEvents");
-        keys.removeIf(key -> (key.equals("onHurtEvent") || key.equals("beforeCounter")) && node.has(key));
-        return keys;
+        return CEDatapackEditorData.availableEvents(type(), node);
     }
 
     private int addEvents(int y) {
-        for (String key : List.of("onBehaviorStart", "exBehavior", "onHurtEvent", "timeEvents", "hitEvents",
-                "blockedEvents", "onGuardHit", "beforeCounter", "onCounterStart")) {
+        if (type().equals("animation"))
+            y = addAction(Component.translatable("config.combat_evolution.timeline.open"), y, innerWidth, true,
+                    () -> minecraft.setScreen(new CEAnimationTimelineScreen(this, node, null)));
+        for (String key : CEDatapackEditorData.ALL_EVENTS) {
             if (!node.has(key)) continue;
             JsonElement value = node.get(key);
             if (value.isJsonObject()) {
@@ -406,19 +428,62 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
         Component label = Component.translatable("config.combat_evolution.datapack_event_key." + key)
                 .append(number == 0 ? "" : " " + number);
         int itemTop = y;
-        y += 4;
-        y = addInlineHeader(label, event, y, remove);
-        if (expandedItems.contains(event)) {
-            y += 7;
-            y = addInsetFields(event, eventFields(key, event), y);
-            y = addInsetFullWidthField(event, Field.text("command", ""), y);
+        y += 2;
+        y = addInlineHeader(label, CEDatapackHelp.text("event." + key), event, y, remove);
+        if (expandedItems.contains(event) && CEDatapackEditorData.supportsEvent(type(), key)) {
+            y = addCompactFields(event, eventFields(key, event), y + 2);
+            y = addCompactCommand(event, y);
         }
-        y += 4;
+        if (!CEDatapackEditorData.supportsEvent(type(), key))
+            y = addInsetHint(Component.translatable("config.combat_evolution.datapack_hint.inactive_event"), y, 0xFFFFCF79);
+        y += 2;
         addItemBorder(itemTop, y);
-        return y + 3;
+        return y + 2;
+    }
+
+    private int addCompactCommand(JsonObject event, int y) {
+        int x = innerX + 10;
+        int availableWidth = Math.max(1, innerWidth - 20);
+        int gap = 4;
+        Field executorField = Field.bool("onTarget", false);
+        Component executorLabel = Component.translatable("config.combat_evolution.datapack_field.onTarget");
+        int executorWidth = Math.min(availableWidth,
+                Math.max(font.width(optionLabel("onTarget", "false")), font.width(optionLabel("onTarget", "true"))) + 12);
+        boolean stackedCommand = availableWidth < executorWidth + gap + 100;
+        int commandWidth = stackedCommand ? availableWidth : availableWidth - executorWidth - gap;
+        addCompactEventInput(event, Field.text("command", ""), x, y, commandWidth,
+                Component.translatable("config.combat_evolution.datapack_field.command"));
+        if (stackedCommand) y += 24;
+        CEDatapackButton executor = new CEDatapackButton(x + availableWidth - executorWidth, y, executorWidth, 20,
+                optionLabel("onTarget", readValue(event, executorField)), false, () -> {});
+        executor.setAction(() -> {
+            String value = Boolean.toString(!Boolean.parseBoolean(readValue(event, executorField)));
+            writeValue(event, executorField, value);
+            executor.setMessage(optionLabel("onTarget", value));
+        });
+        CEDatapackHelp.attach(executor, CEDatapackHelp.withTitle(executorLabel, CEDatapackHelp.field(event, "onTarget")));
+        addContentWidget(executor);
+        return y + 24;
+    }
+
+    private void addCompactEventInput(JsonObject event, Field field, int x, int y, int inputWidth, Component label) {
+        EditBox input = new EditBox(font, x, y, inputWidth, 20, label);
+        input.setMaxLength(field.key().equals("command") ? 32767 : 512);
+        input.setValue(readValue(event, field));
+        input.setHint(label);
+        Component help = CEDatapackHelp.withTitle(label, CEDatapackHelp.field(event, field.key()));
+        CEDatapackHelp.attach(input, help);
+        input.setResponder(raw -> {
+            boolean valid = writeValue(event, field, raw);
+            input.setTextColor(valid ? 0xFFE0E0E0 : 0xFFFF8585);
+            CEDatapackHelp.validation(input, help, valid ? null : Component.translatable(
+                    "config.combat_evolution.datapack_invalid_field", label));
+        });
+        addContentWidget(input);
     }
 
     private void addEvent(String key) {
+        if (!availableEvents().contains(key)) return;
         JsonObject event = new JsonObject();
         event.addProperty("onTarget", false);
         event.addProperty("command", "");
@@ -426,11 +491,16 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
             case "timeEvents" -> { event.addProperty("type", "IN_TIME"); event.addProperty("timeStart", 0.0); }
             case "hitEvents" -> { event.addProperty("type", "SUCCESS"); event.addProperty("phase", -1); }
             case "blockedEvents" -> { event.addProperty("phase", -1); event.addProperty("parried", false); }
-            case "onHurtEvent" -> { event.addProperty("returnResult", "DEFAULT"); event.addProperty("damage", -1.0); }
+            case "onHurtEvent" -> {
+                event.addProperty("returnResult", "DEFAULT");
+                // 保留加载器使用的继承值，界面不提供实际扣血无效的伤害编辑。
+                event.addProperty("damage", -1.0);
+            }
             case "beforeCounter" -> event.addProperty("cancelHitAnimation", false);
         }
         if (key.equals("onHurtEvent") || key.equals("beforeCounter")) node.add(key, event);
         else array(node, key).add(event);
+        expandedItems.add(event);
     }
 
     private List<Field> eventFields(String key, JsonObject event) {
@@ -448,22 +518,22 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
             fields.add(Field.bool("parried", false));
         } else if (key.equals("onHurtEvent")) {
             fields.add(Field.cycle("returnResult", "DEFAULT", "DEFAULT", "SUCCESS", "BLOCKED", "MISSED"));
-            fields.add(Field.decimal("damage", -1));
         } else if (key.equals("beforeCounter")) fields.add(Field.bool("cancelHitAnimation", false));
-        fields.add(Field.bool("onTarget", false));
         return fields;
     }
 
-    private int addInlineHeader(Component title, JsonObject item, int y, Runnable remove) {
+    private int addInlineHeader(Component title, Component help, JsonObject item, int y, Runnable remove) {
         boolean expanded = expandedItems.contains(item);
         CEDatapackButton toggle = new CEDatapackButton(innerX + 12, y,
-                Math.max(1, innerWidth - 56), 22,
+                Math.max(1, innerWidth - 50), 20,
                 Component.literal(expanded ? "v  " : ">  ").append(title), expanded, () -> {
             if (!expandedItems.add(item)) expandedItems.remove(item);
             minecraft.setScreen(this);
         });
-        CEDatapackButton button = new CEDatapackButton(innerX + innerWidth - 40, y, 28, 22,
+        toggle.setSectionHeader(true);
+        CEDatapackButton button = new CEDatapackButton(innerX + innerWidth - 34, y, 22, 20,
                 Component.literal("x"), false, remove);
+        CEDatapackHelp.attach(toggle, CEDatapackHelp.withTitle(title, help));
         addContentWidget(toggle);
         addContentWidget(button);
         return y + 22;
@@ -475,6 +545,7 @@ final class CEBehaviorNodeScreen extends CEBehaviorTreeScreen {
                 22, title, false, edit);
         CEDatapackButton removeButton = new CEDatapackButton(innerX + innerWidth - removeWidth, y,
                 removeWidth, 22, Component.literal("x"), false, remove);
+        CEDatapackHelp.attach(editButton, CEDatapackHelp.text("ui.datapack_phase_parameters"));
         addContentWidget(editButton);
         addContentWidget(removeButton);
         return y + 27;

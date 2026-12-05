@@ -5,6 +5,7 @@ import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.player.Player;
 import net.shelmarow.combat_evolution.ai.CECombatBehaviors;
 import net.shelmarow.combat_evolution.ai.iml.ILivingEntityData;
+import net.shelmarow.combat_evolution.ai.util.CEPatchUtils;
 import yesman.epicfight.world.capabilities.entitypatch.MobPatch;
 import yesman.epicfight.world.damagesource.StunType;
 
@@ -40,7 +41,7 @@ public class CEAnimationAttackGoal<T extends MobPatch<?>> extends Goal {
         currentBehavior.resetAllCooldown();
         combatBehaviors.clearCurrentBehavior();
         ILivingEntityData entityData = (ILivingEntityData) mobpatch;
-        entityData.combat_evolution$setWander(false);
+        CEPatchUtils.stopWander(mobpatch);
         entityData.combat_evolution$setGuard(false);
         entityData.combat_evolution$setInCounter(false);
     }
@@ -48,8 +49,8 @@ public class CEAnimationAttackGoal<T extends MobPatch<?>> extends Goal {
     @Override
     public void tick() {
         CECombatBehaviors.Behavior<?> currentBehavior = combatBehaviors.getCurrentBehavior();
-        //丢失目标结束行为
-        if(mobpatch.getTarget() == null){
+        // 目标丢失、死亡或进入不可攻击状态时结束行为。
+        if(!checkTargetValid()){
             if (currentBehavior != null) {
                 clearCurrentBehavior(currentBehavior);
             }
@@ -57,6 +58,12 @@ public class CEAnimationAttackGoal<T extends MobPatch<?>> extends Goal {
         else {
             this.combatBehaviors.tick(mobpatch);
         }
+    }
+
+    @Override
+    public void stop() {
+        CECombatBehaviors.Behavior<?> currentBehavior = combatBehaviors.getCurrentBehavior();
+        if (currentBehavior != null) clearCurrentBehavior(currentBehavior);
     }
 
     @Override
