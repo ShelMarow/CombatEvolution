@@ -16,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
 import yesman.epicfight.api.animation.AnimationManager;
 import yesman.epicfight.api.animation.types.StaticAnimation;
 import yesman.epicfight.api.model.Armature;
+import yesman.epicfight.gameasset.Animations;
 import yesman.epicfight.gameasset.Armatures;
 import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 import yesman.epicfight.world.capabilities.item.CapabilityItem;
@@ -42,8 +43,7 @@ public class ExecutionTypeManager {
     public static final Type SWORD_TYPE = creatExecutionType(
             ResourceLocation.fromNamespaceAndPath(CombatEvolution.MOD_ID, "sword"),
             ExecutionSkillAnimations.EXECUTION_SWORD, ExecutionSkillAnimations.EXECUTED_FULL,
-            new Vec3(1.35,0,0),-10,100,
-            Map.of(Armatures.BIPED.registryName(), ResourceLocation.fromNamespaceAndPath("epicfight", "biped/skill/guard_break2"))
+            new Vec3(1.35,0,0),-10,100
     );
 
     public static final Type DAGGER_TYPE = creatExecutionType(
@@ -266,7 +266,7 @@ public class ExecutionTypeManager {
     }
 
     public static Type creatExecutionType(ResourceLocation id, AnimationManager.AnimationAccessor<? extends ExecutionAttackAnimation> executionAnimation, AnimationManager.AnimationAccessor<? extends ExecutionHitAnimation> executedAnimation, Vec3 offset, float rotationOffset, int totalTick,
-                                          Map<ResourceLocation, ResourceLocation> deathAnimationsByArmature){
+                                          Map<ResourceLocation, AnimationManager.AnimationAccessor<? extends StaticAnimation>> deathAnimationsByArmature){
         Type type = new Type(executionAnimation, executedAnimation, offset, rotationOffset, totalTick, deathAnimationsByArmature);
         EXECUTION_TYPES.put(id, type);
         return type;
@@ -279,7 +279,7 @@ public class ExecutionTypeManager {
     }
 
     public static Type creatAssassinationType(ResourceLocation id, AnimationManager.AnimationAccessor<? extends ExecutionAttackAnimation> executionAnimation, AnimationManager.AnimationAccessor<? extends ExecutionHitAnimation> executedAnimation, Vec3 offset, float rotationOffset, int totalTick,
-                                              Map<ResourceLocation, ResourceLocation> deathAnimationsByArmature) {
+                                              Map<ResourceLocation, AnimationManager.AnimationAccessor<? extends StaticAnimation>> deathAnimationsByArmature) {
         Type type = new Type(executionAnimation, executedAnimation, offset, rotationOffset, totalTick, deathAnimationsByArmature);
         ASSASSINATION_TYPES.put(id, type);
         return type;
@@ -328,7 +328,7 @@ public class ExecutionTypeManager {
     public static class Type{
         private final AnimationManager.AnimationAccessor<? extends StaticAnimation> executionAnimation;
         private final AnimationManager.AnimationAccessor<? extends StaticAnimation> executedAnimation;
-        private final Map<ResourceLocation, ResourceLocation> deathAnimationsByArmature;
+        private final Map<ResourceLocation, AnimationManager.AnimationAccessor<? extends StaticAnimation>> deathAnimationsByArmature;
         private final Vec3 offset;
         private final float rotationOffset;
         private final int totalTick;
@@ -352,7 +352,7 @@ public class ExecutionTypeManager {
 
         @Deprecated
         public Type(AnimationManager.AnimationAccessor<? extends StaticAnimation> executionAnimation, AnimationManager.AnimationAccessor<? extends StaticAnimation> executedAnimation, Vec3 offset, float rotationOffset, int totalTick,
-                    Map<ResourceLocation, ResourceLocation> deathAnimationsByArmature) {
+                    Map<ResourceLocation, AnimationManager.AnimationAccessor<? extends StaticAnimation>> deathAnimationsByArmature) {
             this.executionAnimation = executionAnimation;
             this.executedAnimation = executedAnimation;
             this.offset = offset;
@@ -375,8 +375,7 @@ public class ExecutionTypeManager {
             }
 
             ResourceLocation armatureId = ResourceLocation.tryParse(armature.toString());
-            ResourceLocation animationId = armatureId == null ? null : deathAnimationsByArmature.get(armatureId);
-            return animationId == null ? null : AnimationManager.byKey(animationId);
+            return deathAnimationsByArmature.get(armatureId);
         }
 
         public Vec3 offset(){

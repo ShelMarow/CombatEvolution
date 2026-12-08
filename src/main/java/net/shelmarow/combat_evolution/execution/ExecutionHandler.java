@@ -80,7 +80,7 @@ public class ExecutionHandler {
     private static final Map<UUID, UUID> EXECUTION_TARGETS = new HashMap<>();
     public static final float EXECUTION_DISTANCE = 4F;
     public static final float ASSASSINATION_DISTANCE = 2F;
-    public static final float ASSASSINATION_ANGLE = 30F;
+    public static final float ASSASSINATION_ANGLE = 15F;
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
@@ -275,20 +275,25 @@ public class ExecutionHandler {
 
     //刺杀
     public static boolean tryAssassinate(ServerPlayer player){
+        return tryAssassinate(player, null);
+    }
+
+    public static boolean tryAssassinate(ServerPlayer player, @Nullable Integer aimedTargetId) {
         if(!CECommonConfig.ENABLED_ASSASSINATION.get()) {
             return false;
         }
 
-        //获取视线上的第一个实体
-        LivingEntity target = getEntityLookedAt(player,ASSASSINATION_DISTANCE);
+        LivingEntity target = getAssassinationTarget(player);
 
-        if(target != null){
+        if (target != null && (aimedTargetId == null || target.getId() == aimedTargetId)) {
 
             ServerPlayerPatch playerPatch = EpicFightCapabilities.getEntityPatch(player, ServerPlayerPatch.class);
             LivingEntityPatch<?> targetPatch = EpicFightCapabilities.getEntityPatch(target, LivingEntityPatch.class);
 
             //检测是否满足处决的条件
-            if(targetPatch != null && playerPatch != null && !playerPatch.getOriginal().isSpectator() && !targetPatch.getOriginal().isSpectator() && playerPatch.isEpicFightMode() && (playerPatch.getEntityState().canUseSkill() || playerPatch.getEntityState().canBasicAttack())) {
+            if(targetPatch != null && playerPatch != null && !playerPatch.getOriginal().isSpectator() &&
+                    !targetPatch.getOriginal().isSpectator() && playerPatch.isEpicFightMode() &&
+                    (playerPatch.getEntityState().canUseSkill() || playerPatch.getEntityState().canBasicAttack())) {
 
                 //刺杀要求执行者位于目标背后，并在刺杀距离内
                 if (isBehindTarget(player, target, ASSASSINATION_DISTANCE) && canAssassinate(playerPatch, targetPatch) && canExecute(player, playerPatch, target, targetPatch)) {
@@ -437,6 +442,47 @@ public class ExecutionHandler {
         return executionType;
     }
 
+    @Nullable
+    public static LivingEntity getAssassinationTarget(Player player) {
+        Vec3 eye = player.getEyePosition();
+        Vec3 view = Vec3.directionFromRotation(player.getXRot(), player.getYRot());
+        Vec3 end = eye.add(view.scale(ASSASSINATION_DISTANCE));
+        BlockHitResult blockHit = player.level().clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        double closest = blockHit.getType() == HitResult.Type.MISS ? Double.POSITIVE_INFINITY : eye.distanceToSqr(blockHit.getLocation());
+        Entity hitEntity = null;
+
+        // 搜索范围仅用于筛选候选，射线必须实际进入命中箱。
+        for (Entity entity : player.level().getEntities(player, new AABB(eye, end).inflate(1.0D),
+                candidate -> candidate.isPickable() && !candidate.isSpectator())) {
+            if (entity.getRootVehicle() == player.getRootVehicle() && !entity.canRiderInteract()) continue;
+            Optional<Vec3> hit = entity.getBoundingBox().clip(eye, end);
+            if (hit.isEmpty()) continue;
+
+            double distance = eye.distanceToSqr(hit.get());
+            if (distance < closest) {
+                closest = distance;
+                hitEntity = entity;
+            }
+        }
+
+        Entity owner = hitEntity instanceof PartEntity<?> part ? part.getParent() : hitEntity;
+        if (owner instanceof LivingEntity target && target != player && target.isAlive() && !target.isInvulnerable()
+                && player.canAttack(target, TargetingConditions.forCombat())) {
+            return target;
+        }
+        return null;
+    }
+
+    @Nullable
+    public static LivingEntity getAssassinationTarget(Player player, @Nullable HitResult crosshairHit) {
+        if (!(crosshairHit instanceof EntityHitResult entityHit)) return null;
+
+        Entity aimedEntity = entityHit.getEntity();
+        Entity aimedTarget = aimedEntity instanceof PartEntity<?> part ? part.getParent() : aimedEntity;
+        LivingEntity target = getAssassinationTarget(player);
+        return target == aimedTarget ? target : null;
+    }
+
     public static LivingEntity getEntityLookedAt(Player player, double maxDistance) {
         Vec3 eyePos = player.getEyePosition(1.0F);
         Vec3 lookVec = player.getViewVector(1.0F);
@@ -565,7 +611,7 @@ public class ExecutionHandler {
     }
 
     public static boolean canPlayerAssassinate(ServerPlayer executor, LivingEntity target) {
-        if (!CECommonConfig.ENABLED_ASSASSINATION.get() || target == null || !target.isAlive()) {
+        if (!CECommonConfig.ENABLED_ASSASSINATION.get() || target == null || getAssassinationTarget(executor) != target || target instanceof Player) {
             return false;
         }
 
@@ -637,14 +683,14 @@ public class ExecutionHandler {
 
     public static boolean isBehindTarget(LivingEntity executor, LivingEntity target, double maxDistance) {
         Vec3 toExecutor = executor.position().subtract(target.position());
-        if (executor.position().distanceToSqr(getExecutionPosition(executor, target)) > maxDistance * maxDistance || toExecutor.lengthSqr() == 0.0D) {
+        double horizontalDistanceSqr = toExecutor.horizontalDistanceSqr();
+        if (horizontalDistanceSqr == 0.0D || executor.position().distanceToSqr(getExecutionPosition(executor, target)) > maxDistance * maxDistance) {
             return false;
         }
 
-        float yawRad = target.getYHeadRot() * Mth.DEG_TO_RAD;
-        Vec3 targetForward = new Vec3(-Mth.sin(yawRad), 0.0D, Mth.cos(yawRad));
-        double rearDot = -targetForward.dot(toExecutor.normalize());
-        return rearDot >= Mth.cos(ASSASSINATION_ANGLE * Mth.DEG_TO_RAD);
+        double yaw = Math.toRadians(target.getYHeadRot());
+        double rearDot = (Math.sin(yaw) * toExecutor.x - Math.cos(yaw) * toExecutor.z) / Math.sqrt(horizontalDistanceSqr);
+        return rearDot >= Math.cos(Math.toRadians(ASSASSINATION_ANGLE));
     }
 
     @Nullable

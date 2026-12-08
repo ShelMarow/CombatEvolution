@@ -19,9 +19,10 @@ public class CEKeyHandler {
         Minecraft mc = Minecraft.getInstance();
         if (event.phase == TickEvent.Phase.END && mc.player != null) {
             if(CEKeyMappings.EXECUTION.consumeClick()) {
-                LivingEntity entity = ExecutionHandler.getEntityLookedAt(mc.player, ExecutionHandler.EXECUTION_DISTANCE);
-                if(entity != null) {
-                    CENetworkHandler.sendToServer(new C2STryExecutionPacket());
+                LivingEntity assassinationTarget = ExecutionHandler.getAssassinationTarget(mc.player, mc.hitResult);
+                if (assassinationTarget != null
+                        || ExecutionHandler.getEntityLookedAt(mc.player, ExecutionHandler.EXECUTION_DISTANCE) != null) {
+                    CENetworkHandler.sendToServer(new C2STryExecutionPacket(assassinationTarget == null ? -1 : assassinationTarget.getId()));
                 }
             }
         }

@@ -11,6 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraftforge.api.distmarker.Dist;
@@ -83,6 +84,10 @@ public class ExecutionHUD implements IGuiOverlay {
             //判断是否需要显示图标
             LocalPlayerPatch localPlayerPatch = EpicFightCapabilities.getEntityPatch(event.player, LocalPlayerPatch.class);
             if (localPlayerPatch != null) {
+                if (tryShowAssassinationIcon(localPlayerPatch)) {
+                    return;
+                }
+
                 LivingEntity target = localPlayerPatch.getTarget();
                 //相机可能因父实体原点偏离准星而清除聚焦目标，保留实际命中的部件目标。
                 if (target == null) {
@@ -95,48 +100,8 @@ public class ExecutionHUD implements IGuiOverlay {
                 if (target == null) {
                     target = ExecutionHandler.getEntityLookedAt(event.player, ExecutionHandler.EXECUTION_DISTANCE);
                 }
-                if (target == null) {
-                    lastEligibilityRequestTargetId = -1;
-                    eligibilityTargetId = -1;
-                    serverSaysAssassinationEligible = false;
-                } else if (!CEClientConfig.ASSASSINATION_ICON_DISPLAY.get()) {
-                    lastEligibilityRequestTargetId = -1;
-                    eligibilityTargetId = -1;
-                    serverSaysAssassinationEligible = false;
-                } else {
-                    int targetEntityId = target.getId();
-                    int tickCount = event.player.tickCount;
-                    if (targetEntityId != lastEligibilityRequestTargetId) {
-                        eligibilityTargetId = -1;
-                        serverSaysAssassinationEligible = false;
-                    }
-                    if (targetEntityId != lastEligibilityRequestTargetId || tickCount - lastEligibilityRequestTick >= 5) {
-                        lastEligibilityRequestTargetId = targetEntityId;
-                        lastEligibilityRequestTick = tickCount;
-                        CENetworkHandler.sendToServer(new C2SRequestAssassinationEligibilityPacket(targetEntityId));
-                    }
-                }
-
                 LivingEntityPatch<?> targetPatch = EpicFightCapabilities.getEntityPatch(target, LivingEntityPatch.class);
                 if (targetPatch != null) {
-                    if (CEClientConfig.ASSASSINATION_ICON_DISPLAY.get()
-                            && ExecutionHandler.isBehindTarget(event.player, target, ExecutionHandler.ASSASSINATION_DISTANCE)
-                            && eligibilityTargetId == target.getId() && serverSaysAssassinationEligible
-                            && !localPlayerPatch.getOriginal().isSpectator()
-                            && !targetPatch.getOriginal().isSpectator()
-                            && localPlayerPatch.isEpicFightMode()
-                            && (localPlayerPatch.getEntityState().canUseSkill() || localPlayerPatch.getEntityState().canBasicAttack())
-                            && ExecutionHandler.canExecute(event.player, localPlayerPatch, target, targetPatch)) {
-                        ShowExecutionIconEvent iconEvent = new ShowExecutionIconEvent(localPlayerPatch, targetPatch);
-                        if (!MinecraftForge.EVENT_BUS.post(iconEvent)) {
-                            timePercentO = 0F;
-                            timePercent = 0F;
-                            showExecutionIcon = true;
-                            showAssassinationIcon = true;
-                            return;
-                        }
-                    }
-
                     AnimationPlayer animationPlayer = targetPatch.getAnimator().getPlayerFor(null);
                     if (CEClientConfig.ICON_DISPLAY.get() && animationPlayer != null) {
                         AssetAccessor<? extends StaticAnimation> currentAnimation = animationPlayer.getRealAnimation();
@@ -161,6 +126,46 @@ public class ExecutionHUD implements IGuiOverlay {
             showExecutionIcon = false;
             showAssassinationIcon = false;
         }
+    }
+
+    private static boolean tryShowAssassinationIcon(LocalPlayerPatch playerPatch) {
+        Player player = playerPatch.getOriginal();
+        LivingEntity target = CEClientConfig.ASSASSINATION_ICON_DISPLAY.get()
+                ? ExecutionHandler.getAssassinationTarget(player, Minecraft.getInstance().hitResult)
+                : null;
+        if (target == null || !ExecutionHandler.isBehindTarget(player, target, ExecutionHandler.ASSASSINATION_DISTANCE)) {
+            lastEligibilityRequestTargetId = -1;
+            eligibilityTargetId = -1;
+            serverSaysAssassinationEligible = false;
+            return false;
+        }
+
+        int targetId = target.getId();
+        if (targetId != lastEligibilityRequestTargetId) {
+            eligibilityTargetId = -1;
+            serverSaysAssassinationEligible = false;
+        }
+        if (targetId != lastEligibilityRequestTargetId || player.tickCount - lastEligibilityRequestTick >= 5) {
+            lastEligibilityRequestTargetId = targetId;
+            lastEligibilityRequestTick = player.tickCount;
+            CENetworkHandler.sendToServer(new C2SRequestAssassinationEligibilityPacket(targetId));
+        }
+
+        if (eligibilityTargetId != targetId || !serverSaysAssassinationEligible) return false;
+
+        LivingEntityPatch<?> targetPatch = EpicFightCapabilities.getEntityPatch(target, LivingEntityPatch.class);
+        if (targetPatch == null || player.isSpectator() || target.isSpectator() || !playerPatch.isEpicFightMode()
+                || !(playerPatch.getEntityState().canUseSkill() || playerPatch.getEntityState().canBasicAttack())
+                || !ExecutionHandler.canExecute(player, playerPatch, target, targetPatch)
+                || MinecraftForge.EVENT_BUS.post(new ShowExecutionIconEvent(playerPatch, targetPatch))) {
+            return false;
+        }
+
+        timePercentO = 0F;
+        timePercent = 0F;
+        showExecutionIcon = true;
+        showAssassinationIcon = true;
+        return true;
     }
 
     private static LivingEntity getMultipartTarget(HitResult hitResult) {
